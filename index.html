@@ -94,15 +94,16 @@
             </h4>
             <p id="summarySubmitTime" class="text-[11px] text-teal-100 mt-0.5"></p>
           </div>
-          <button type="button" onclick="enterEditMode()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow transition flex items-center justify-center gap-1.5">
-            <i class="fa-solid fa-pen-to-square"></i> CẬP NHẬT THÔNG TIN
+          <button type="button" onclick="requestEnterEditMode()" class="btn-start-edit bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-pen-to-square"></i> <span>CẬP NHẬT THÔNG TIN</span>
           </button>
         </div>
+        <div id="editQuotaBar" class="hidden px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 text-xs space-y-1.5"></div>
         <div id="lookupSummaryBody" class="p-4 sm:p-6 space-y-5 text-xs sm:text-sm"></div>
         <div class="bg-slate-50 border-t border-slate-200 px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p class="text-xs text-slate-500">Kiểm tra lại thông tin phía trên. Bấm nút bên cạnh để sửa hoặc thay thế ảnh.</p>
-          <button type="button" onclick="enterEditMode()" class="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-6 py-2.5 rounded-xl shadow transition flex items-center justify-center gap-2">
-            <i class="fa-solid fa-pen-to-square"></i> CẬP NHẬT THÔNG TIN
+          <button type="button" onclick="requestEnterEditMode()" class="btn-start-edit w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-6 py-2.5 rounded-xl shadow transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-pen-to-square"></i> <span>CẬP NHẬT THÔNG TIN</span>
           </button>
         </div>
       </div>
@@ -119,6 +120,7 @@
           <p class="text-[11px] sm:text-xs text-amber-800">
             Hãy sửa các thông tin cần thay đổi bên dưới. Với 6 mục hình ảnh, <strong>bỏ trống nếu muốn giữ nguyên ảnh cũ</strong> hoặc chọn tệp mới để thay thế, sau đó bấm <strong>LƯU VÀ TẢI LÊN</strong>.
           </p>
+          <div id="editBannerQuota" class="text-[11px] sm:text-xs font-semibold pt-1"></div>
         </div>
         <button type="button" onclick="backToLookupSummary()" class="bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold text-xs px-3.5 py-2 rounded-xl shrink-0 transition">
           <i class="fa-solid fa-arrow-left mr-1"></i> Quay lại xem hồ sơ
@@ -382,6 +384,33 @@
     </div>
   </div>
 
+  <!-- ================= MODAL XÁC NHẬN CHỈNH SỬA ================= -->
+  <div id="confirmEditModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-amber-200">
+      <div class="bg-amber-600 text-white px-5 py-3.5 flex items-center justify-between">
+        <h4 class="font-bold text-sm sm:text-base flex items-center gap-2">
+          <i class="fa-solid fa-circle-exclamation"></i> XÁC NHẬN CHỈNH SỬA
+        </h4>
+        <button type="button" onclick="closeConfirmEditModal()" class="text-white/80 hover:text-white text-2xl font-bold leading-none">&times;</button>
+      </div>
+      <div class="p-5 sm:p-6 space-y-3 text-center">
+        <div class="w-14 h-14 mx-auto rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl">
+          <i class="fa-solid fa-pen-to-square"></i>
+        </div>
+        <h5 class="text-base sm:text-lg font-extrabold text-slate-800">Bạn chắc chắn sửa thông tin chứ?</h5>
+        <p id="confirmEditDesc" class="text-xs sm:text-sm text-slate-600 leading-relaxed"></p>
+      </div>
+      <div class="bg-slate-50 border-t border-slate-200 px-5 py-4 flex flex-col sm:flex-row gap-2.5 justify-end">
+        <button type="button" id="confirmEditCancelBtn" onclick="closeConfirmEditModal()" class="w-full sm:w-auto bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition">
+          <i class="fa-solid fa-magnifying-glass mr-1"></i> Kiểm tra lại
+        </button>
+        <button type="button" id="confirmEditOkBtn" onclick="confirmEditProceed()" class="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow transition">
+          <i class="fa-solid fa-check mr-1"></i> Chắc chắn và xác nhận
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script>
     // Toàn bộ dữ liệu hướng dẫn (4 mục)
     const GUIDE_DATA = {
@@ -604,6 +633,10 @@
 
     let currentFormMode = 'create'; // 'create' | 'update'
     let loadedRecord = null;
+    let loadedEditMeta = null;
+    let cooldownIntervalId = null;
+    let cooldownEndTimestamp = 0;
+    let pendingConfirmAction = null;
     let lastCheckedCreateCccd = '';
 
     const IMAGE_FIELDS = [
@@ -641,6 +674,157 @@
       }
     }
 
+    function getRemainingCooldownSeconds() {
+      if (!cooldownEndTimestamp) return 0;
+      const diffMs = cooldownEndTimestamp - Date.now();
+      return diffMs > 0 ? Math.ceil(diffMs / 1000) : 0;
+    }
+
+    function formatClockSeconds(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function updateEditQuotaUI() {
+      const quotaBar = document.getElementById("editQuotaBar");
+      const bannerQuota = document.getElementById("editBannerQuota");
+      const editBtns = document.querySelectorAll(".btn-start-edit");
+
+      if (!loadedEditMeta) {
+        quotaBar.classList.add("hidden");
+        bannerQuota.innerHTML = "";
+        return;
+      }
+
+      const used = loadedEditMeta.editCount || 0;
+      const maxEdits = loadedEditMeta.maxEdits || 5;
+      const remEdits = Math.max(0, maxEdits - used);
+      const remCooldown = getRemainingCooldownSeconds();
+
+      quotaBar.classList.remove("hidden");
+      let barHtml = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-bold text-slate-700"><i class="fa-solid fa-clock-rotate-left text-teal-600 mr-1"></i> Số lần chỉnh sửa: <span class="text-teal-800">${used}/${maxEdits} lần</span></span>
+          <span class="font-bold ${remEdits > 0 ? 'text-emerald-700' : 'text-red-600'}">Còn lại: ${remEdits} lần</span>
+        </div>
+      `;
+
+      let bannerHtml = `Số lượt chỉnh sửa: <span class="font-bold">${used}/${maxEdits}</span> (còn lại <span class="font-bold">${remEdits}</span> lần)`;
+
+      if (remEdits <= 0) {
+        barHtml += `<div class="p-2.5 rounded-xl bg-red-100 border border-red-300 text-red-800 font-bold"><i class="fa-solid fa-ban mr-1"></i> Hồ sơ đã đạt giới hạn tối đa ${maxEdits}/${maxEdits} lần chỉnh sửa. Vui lòng liên hệ bộ phận Nhân sự để được hỗ trợ.</div>`;
+        bannerHtml += `<div class="mt-1 text-red-700 font-bold"><i class="fa-solid fa-ban mr-1"></i> Đã hết lượt chỉnh sửa (${maxEdits}/${maxEdits}).</div>`;
+      } else if (remCooldown > 0) {
+        const clockStr = formatClockSeconds(remCooldown);
+        barHtml += `<div class="p-2.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 font-bold flex items-center gap-2"><i class="fa-solid fa-hourglass-half fa-spin"></i> <span>Mỗi lần chỉnh sửa phải chờ 1 phút. Vui lòng chờ <span class="text-red-700 underline">${clockStr} (${remCooldown} giây)</span> mới có thể chỉnh sửa tiếp.</span></div>`;
+        bannerHtml += `<div class="mt-1 text-red-700 font-bold"><i class="fa-solid fa-hourglass-half mr-1"></i> Vui lòng chờ đếm ngược <strong>${clockStr} (${remCooldown} giây)</strong> để tiếp tục chỉnh sửa.</div>`;
+      }
+
+      quotaBar.innerHTML = barHtml;
+      bannerQuota.innerHTML = bannerHtml;
+
+      const blocked = (remEdits <= 0 || remCooldown > 0);
+      editBtns.forEach(b => {
+        b.disabled = blocked;
+        const labelSpan = b.querySelector("span");
+        if (remEdits <= 0) {
+          b.classList.add("opacity-50", "cursor-not-allowed");
+          if (labelSpan) labelSpan.textContent = `ĐÃ HẾT LƯỢT SỬA (${maxEdits}/${maxEdits})`;
+        } else if (remCooldown > 0) {
+          b.classList.add("opacity-50", "cursor-not-allowed");
+          if (labelSpan) labelSpan.textContent = `CHỜ ${formatClockSeconds(remCooldown)} ĐỂ SỬA TIẾP`;
+        } else {
+          b.classList.remove("opacity-50", "cursor-not-allowed");
+          if (labelSpan) labelSpan.textContent = "CẬP NHẬT THÔNG TIN";
+        }
+      });
+
+      if (currentFormMode === 'update') {
+        const submitBtn = document.getElementById("submitBtn");
+        if (submitBtn && !submitBtn.innerHTML.includes("fa-spinner")) {
+          if (remEdits <= 0) {
+            submitBtn.disabled = true;
+            submitBtn.className = "w-full bg-slate-400 text-white font-bold py-3.5 px-4 rounded-xl shadow cursor-not-allowed flex items-center justify-center space-x-2";
+            submitBtn.innerHTML = `<i class="fa-solid fa-ban"></i> <span>ĐÃ HẾT GIỚI HẠN ${maxEdits}/${maxEdits} LẦN CHỈNH SỬA</span>`;
+          } else if (remCooldown > 0) {
+            submitBtn.disabled = true;
+            submitBtn.className = "w-full bg-slate-400 text-white font-bold py-3.5 px-4 rounded-xl shadow cursor-not-allowed flex items-center justify-center space-x-2";
+            submitBtn.innerHTML = `<i class="fa-solid fa-hourglass-half"></i> <span>CHỜ ${formatClockSeconds(remCooldown)} (${remCooldown}s) ĐỂ LƯU CHỈNH SỬA</span>`;
+          } else {
+            resetSubmitButton();
+          }
+        }
+      }
+    }
+
+    function applyEditMeta(meta) {
+      loadedEditMeta = meta || { editCount: 0, maxEdits: 5, remainingEdits: 5, cooldownSeconds: 60, cooldownRemaining: 0 };
+      if (cooldownIntervalId) {
+        clearInterval(cooldownIntervalId);
+        cooldownIntervalId = null;
+      }
+
+      const remSec = Number(loadedEditMeta.cooldownRemaining || 0);
+      cooldownEndTimestamp = (remSec > 0 && (loadedEditMeta.remainingEdits || 0) > 0)
+        ? Date.now() + remSec * 1000
+        : 0;
+
+      updateEditQuotaUI();
+
+      if (cooldownEndTimestamp > Date.now()) {
+        cooldownIntervalId = setInterval(() => {
+          updateEditQuotaUI();
+          if (getRemainingCooldownSeconds() <= 0) {
+            clearInterval(cooldownIntervalId);
+            cooldownIntervalId = null;
+          }
+        }, 500);
+      }
+    }
+
+    function openConfirmEditModal(descText, onConfirm) {
+      pendingConfirmAction = onConfirm;
+      document.getElementById("confirmEditDesc").innerHTML = descText;
+      document.getElementById("confirmEditModal").classList.remove("hidden");
+    }
+
+    function closeConfirmEditModal() {
+      pendingConfirmAction = null;
+      document.getElementById("confirmEditModal").classList.add("hidden");
+    }
+
+    function confirmEditProceed() {
+      const fn = pendingConfirmAction;
+      closeConfirmEditModal();
+      if (typeof fn === 'function') {
+        fn();
+      }
+    }
+
+    document.getElementById("confirmEditModal").addEventListener("click", function(e) {
+      if (e.target === this) {
+        closeConfirmEditModal();
+      }
+    });
+
+    function requestEnterEditMode() {
+      if (!loadedRecord) return;
+      const meta = loadedEditMeta || { editCount: 0, maxEdits: 5, remainingEdits: 5 };
+      const remEdits = Math.max(0, (meta.maxEdits || 5) - (meta.editCount || 0));
+      const remCooldown = getRemainingCooldownSeconds();
+
+      if (remEdits <= 0 || remCooldown > 0) {
+        updateEditQuotaUI();
+        return;
+      }
+
+      openConfirmEditModal(
+        `Hồ sơ CCCD <strong>${escapeHtml(loadedRecord.cccd)}</strong> hiện còn <strong>${remEdits}/${meta.maxEdits || 5} lượt chỉnh sửa</strong>. Mỗi lần lưu chỉnh sửa cần chờ <strong>1 phút</strong> mới có thể sửa tiếp.`,
+        () => enterEditMode()
+      );
+    }
+
     function resetSubmitButton() {
       const btn = document.getElementById("submitBtn");
       btn.disabled = false;
@@ -668,6 +852,13 @@
     function setFormCreateDefaults() {
       currentFormMode = 'create';
       loadedRecord = null;
+      loadedEditMeta = null;
+      cooldownEndTimestamp = 0;
+      pendingConfirmAction = null;
+      if (cooldownIntervalId) {
+        clearInterval(cooldownIntervalId);
+        cooldownIntervalId = null;
+      }
       lastCheckedCreateCccd = '';
 
       const formEl = document.getElementById("candidateForm");
@@ -858,8 +1049,10 @@
           loadedRecord = res.data;
           statusEl.className = "hidden";
           renderLookupSummary(res.data);
+          applyEditMeta(res.editMeta || { editCount: 0, maxEdits: 5, remainingEdits: 5, cooldownSeconds: 60, cooldownRemaining: 0 });
         } else {
           loadedRecord = null;
+          loadedEditMeta = null;
           statusEl.className = "mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium bg-amber-100 text-amber-900 border border-amber-300 block";
           statusEl.innerText = res.message || "Không tìm thấy hồ sơ với số CCCD này.";
         }
@@ -944,6 +1137,7 @@
       document.getElementById("editModeBanner").classList.remove("hidden");
       document.getElementById("statusMessage").className = "hidden";
       resetSubmitButton();
+      updateEditQuotaUI();
 
       formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -953,11 +1147,42 @@
       document.getElementById("updatePanel").classList.remove("hidden");
     }
 
-    async function handleFormSubmit(e) {
+    function handleFormSubmit(e) {
       e.preventDefault();
+      const isUpdate = (currentFormMode === 'update');
+
+      if (!isUpdate) {
+        executeFormSubmit(false);
+        return;
+      }
+
+      const meta = loadedEditMeta || { editCount: 0, maxEdits: 5, remainingEdits: 5 };
+      const remEdits = Math.max(0, (meta.maxEdits || 5) - (meta.editCount || 0));
+      const remCooldown = getRemainingCooldownSeconds();
+
+      if (remEdits <= 0) {
+        const status = document.getElementById("statusMessage");
+        status.className = "text-center p-4 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
+        status.innerText = `Hồ sơ của bạn đã đạt giới hạn tối đa ${meta.maxEdits || 5} lần chỉnh sửa.`;
+        return;
+      }
+
+      if (remCooldown > 0) {
+        const status = document.getElementById("statusMessage");
+        status.className = "text-center p-4 rounded-xl font-medium bg-amber-100 text-amber-900 border border-amber-300 block";
+        status.innerText = `Mỗi lần chỉnh sửa cần chờ 1 phút. Vui lòng chờ ${remCooldown} giây nữa!`;
+        return;
+      }
+
+      openConfirmEditModal(
+        `Hệ thống và Google Sheet sẽ ghi nhận thông tin mới của bạn và tính <strong>1 lượt chỉnh sửa</strong> (hiện còn <strong>${remEdits}/${meta.maxEdits || 5} lượt</strong>). Sau khi lưu cần chờ <strong>1 phút</strong> để sửa tiếp.`,
+        () => executeFormSubmit(true)
+      );
+    }
+
+    async function executeFormSubmit(isUpdate) {
       const btn = document.getElementById("submitBtn");
       const status = document.getElementById("statusMessage");
-      const isUpdate = (currentFormMode === 'update');
 
       btn.disabled = true;
       btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> ${isUpdate ? 'Đang lưu và cập nhật thông tin mới lên AGARI...' : 'Đang tải dữ liệu và ảnh lên AGARI...'}`;
@@ -982,6 +1207,9 @@
 
         const res = await postToApi(formDataObj);
         resetSubmitButton();
+        if (res.editMeta) {
+          applyEditMeta(res.editMeta);
+        }
 
         if (res.success) {
           status.className = "text-center p-4 rounded-xl font-medium bg-emerald-100 text-emerald-800 border border-emerald-300 block space-y-2";
@@ -1015,6 +1243,7 @@
 
       } catch (err) {
         resetSubmitButton();
+        if (loadedEditMeta) updateEditQuotaUI();
         status.className = "text-center p-4 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
         status.innerText = "Lỗi kết nối máy chủ: " + err.message;
       }

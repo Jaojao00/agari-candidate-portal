@@ -6,6 +6,8 @@ const HR_EMAIL = "tainguyenhr.dev@gmail.com";
 const SPREADSHEET_ID = "1Y1yxepri5X6CTUFbgERo8fuACwhbd7nsA68MaNOASvs"; // File Sheet của bạn
 const TARGET_SHEET_NAME = "HỒ SƠ ỨNG VIÊN (ONLINE)"; // Tên Tab tự động tạo trong file
 const UPLOAD_FOLDER_NAME = "AGARI_Ho_So_Ung_Vien";   // Thư mục lưu ảnh trên Google Drive
+const MAX_EDIT_COUNT = 5;                            // Giới hạn số lần chỉnh sửa tối đa cho mỗi CCCD
+const EDIT_COOLDOWN_SECONDS = 60;                    // Thời gian chờ giữa mỗi lần chỉnh sửa (giây)
 
 const SHEET_HEADERS = [
   "Thời gian nộp", "Mã nhân viên", "ID HRM (CCCD)", "Họ tên VN - có dấu",
@@ -16,7 +18,8 @@ const SHEET_HEADERS = [
   "Link Ảnh SMS xác minh thuê bao chính chủ", "Ảnh VneID Định danh mức 2",
   "Ảnh Chủ hộ VneID", "Ảnh VneID thể hiện mối quan hệ",
   "Số tài khoản", "Chủ tài khoản EN - không dấu", "Tên ngân hàng",
-  "Địa chỉ thường trú ghi đúng như trên căn cước"
+  "Địa chỉ thường trú ghi đúng như trên căn cước",
+  "Số lần chỉnh sửa"
 ];
 
 /**
@@ -29,7 +32,7 @@ function initSheet() {
 }
 
 /**
- * Đảm bảo Tab tồn tại và đủ 28 cột tiêu đề (A -> AB)
+ * Đảm bảo Tab tồn tại và đủ 29 cột tiêu đề (A -> AC)
  */
 function ensureSheetReady(ss) {
   let sheet = ss.getSheetByName(TARGET_SHEET_NAME);
@@ -41,6 +44,10 @@ function ensureSheetReady(ss) {
   } else {
     if (sheet.getRange(1, 28).getValue() === "") {
       sheet.getRange(1, 28).setValue("Địa chỉ thường trú ghi đúng như trên căn cước")
+        .setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
+    }
+    if (sheet.getRange(1, 29).getValue() === "") {
+      sheet.getRange(1, 29).setValue("Số lần chỉnh sửa")
         .setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
     }
     if (sheet.getRange(1, 17).getValue() === "Địa chỉ thường trú (theo CCCD) Mới") {
@@ -178,7 +185,33 @@ function findCandidateRowByCccd(sheet, targetCccd) {
   return null;
 }
 
-function buildRowArray(formData, submitTime, links) {
+function getEditMetaForCccd(rawRow, cccdNorm) {
+  const parsedCount = parseInt(rawRow[28], 10);
+  const editCount = (!isNaN(parsedCount) && parsedCount > 0) ? parsedCount : 0;
+  const remainingEdits = Math.max(0, MAX_EDIT_COUNT - editCount);
+
+  const props = PropertiesService.getScriptProperties();
+  const lastEditMs = parseInt(props.getProperty("LAST_EDIT_MS_" + cccdNorm) || "0", 10) || 0;
+  let cooldownRemaining = 0;
+
+  if (editCount > 0 && remainingEdits > 0 && lastEditMs > 0) {
+    const elapsedMs = Date.now() - lastEditMs;
+    const cooldownMs = EDIT_COOLDOWN_SECONDS * 1000;
+    if (elapsedMs < cooldownMs) {
+      cooldownRemaining = Math.ceil((cooldownMs - elapsedMs) / 1000);
+    }
+  }
+
+  return {
+    editCount: editCount,
+    maxEdits: MAX_EDIT_COUNT,
+    remainingEdits: remainingEdits,
+    cooldownSeconds: EDIT_COOLDOWN_SECONDS,
+    cooldownRemaining: cooldownRemaining
+  };
+}
+
+function buildRowArray(formData, submitTime, links, editCount) {
   const dobParts = splitDobParts(formData.dob);
   const cccdNorm = normalizeInputCccd(formData.cccd);
   const idHrmNorm = String(formData.idHrm || cccdNorm).replace(/^'/, "").trim();
@@ -211,7 +244,8 @@ function buildRowArray(formData, submitTime, links) {
     "'" + String(formData.soTaiKhoan || "").replace(/^'/, "").trim(),
     formData.chuTaiKhoan || "",
     formData.tenNganHang || "",
-    formData.diaChiThuongTruNganHang || ""
+    formData.diaChiThuongTruNganHang || "",
+    editCount || 0
   ];
 }
 
@@ -249,6 +283,7 @@ function lookupCandidateByCccd(cccdInput) {
       success: true,
       found: true,
       rowIndex: found.rowIndex,
+      editMeta: getEditMetaForCccd(raw, cccdValue),
       data: {
         submitTime: formatSubmitTime(raw[0], disp[0]),
         maNv: cleanDisplayText(disp[1], raw[1]),
@@ -327,7 +362,7 @@ function submitCandidateForm(formData) {
     };
 
     const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss");
-    const rowData = buildRowArray(formData, submitTime, links);
+    const rowData = buildRowArray(formData, submitTime, links, 0);
 
     sheet.appendRow(rowData);
 
@@ -377,6 +412,26 @@ function updateCandidateForm(formData) {
 
     const raw = existing.rawRow;
     const disp = existing.displayRow;
+    const editMeta = getEditMetaForCccd(raw, cccdNorm);
+
+    if (editMeta.editCount >= MAX_EDIT_COUNT) {
+      return {
+        success: false,
+        limitReached: true,
+        editMeta: editMeta,
+        message: `Hồ sơ của bạn đã đạt giới hạn tối đa ${MAX_EDIT_COUNT} lần chỉnh sửa. Vui lòng liên hệ bộ phận Nhân sự để được hỗ trợ thêm.`
+      };
+    }
+
+    if (editMeta.cooldownRemaining > 0) {
+      return {
+        success: false,
+        cooldownActive: true,
+        editMeta: editMeta,
+        message: `Mỗi lần chỉnh sửa cần chờ 1 phút. Vui lòng chờ ${editMeta.cooldownRemaining} giây nữa rồi thử lại!`
+      };
+    }
+
     const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
     const tsTag = Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss");
 
@@ -396,10 +451,20 @@ function updateCandidateForm(formData) {
       quanHe: resolveImageLink(formData.fileVneidQuanHe, "VNeID_QuanHe", 23)
     };
 
-    const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss") + " (Cập nhật)";
-    const updatedRow = buildRowArray(formData, submitTime, links);
+    const newEditCount = editMeta.editCount + 1;
+    const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss") + ` (Cập nhật #${newEditCount})`;
+    const updatedRow = buildRowArray(formData, submitTime, links, newEditCount);
 
     sheet.getRange(existing.rowIndex, 1, 1, SHEET_HEADERS.length).setValues([updatedRow]);
+    PropertiesService.getScriptProperties().setProperty("LAST_EDIT_MS_" + cccdNorm, String(Date.now()));
+
+    const newEditMeta = {
+      editCount: newEditCount,
+      maxEdits: MAX_EDIT_COUNT,
+      remainingEdits: Math.max(0, MAX_EDIT_COUNT - newEditCount),
+      cooldownSeconds: EDIT_COOLDOWN_SECONDS,
+      cooldownRemaining: newEditCount < MAX_EDIT_COUNT ? EDIT_COOLDOWN_SECONDS : 0
+    };
 
     try {
       sendNotificationEmail(formData, submitTime, links, true);
@@ -409,7 +474,8 @@ function updateCandidateForm(formData) {
 
     return {
       success: true,
-      message: "Đã cập nhật và lưu thông tin mới thành công! Hệ thống và Google Sheet đã ghi nhận bản cập nhật mới nhất của bạn."
+      editMeta: newEditMeta,
+      message: `Đã cập nhật và lưu thông tin mới thành công! (Lần chỉnh sửa thứ ${newEditCount}/${MAX_EDIT_COUNT}).`
     };
   } catch (error) {
     return { success: false, message: "Lỗi khi cập nhật hồ sơ: " + error.toString() };
