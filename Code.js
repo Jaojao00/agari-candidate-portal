@@ -7,23 +7,47 @@ const SPREADSHEET_ID = "1Y1yxepri5X6CTUFbgERo8fuACwhbd7nsA68MaNOASvs"; // File S
 const TARGET_SHEET_NAME = "HỒ SƠ ỨNG VIÊN (ONLINE)"; // Tên Tab tự động tạo trong file
 const UPLOAD_FOLDER_NAME = "AGARI_Ho_So_Ung_Vien";   // Thư mục lưu ảnh trên Google Drive
 
+const SHEET_HEADERS = [
+  "Thời gian nộp", "Mã nhân viên", "ID HRM (CCCD)", "Họ tên VN - có dấu",
+  "Họ tên EN - không dấu", "Giới tính", "Ngày sinh", "Tháng sinh", "Năm sinh",
+  "Ngày tháng năm sinh", "Quốc tịch", "Dân tộc", "Điện thoại (Thuê bao chính chủ)",
+  "Số CCCD", "Ngày cấp CCCD", "Nơi cấp CCCD", "Địa chỉ thường trú ( theo địa sát nhập mới )",
+  "Email", "Link Ảnh CCCD Mặt trước", "Link Ảnh CCCD Mặt sau",
+  "Link Ảnh SMS xác minh thuê bao chính chủ", "Ảnh VneID Định danh mức 2",
+  "Ảnh Chủ hộ VneID", "Ảnh VneID thể hiện mối quan hệ",
+  "Số tài khoản", "Chủ tài khoản EN - không dấu", "Tên ngân hàng",
+  "Địa chỉ thường trú ghi đúng như trên căn cước"
+];
+
 /**
  * 1. HÀM TẠO SẴN TAB TRÊN GOOGLE SHEET
- * (Chọn hàm này và bấm 'Run' để Tab hiện lên trang tính ngay lập tức)
  */
 function initSheet() {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  ensureSheetReady(ss);
+  Logger.log("Tab " + TARGET_SHEET_NAME + " đã sẵn sàng!");
+}
+
+/**
+ * Đảm bảo Tab tồn tại và đủ 28 cột tiêu đề (A -> AB)
+ */
+function ensureSheetReady(ss) {
   let sheet = ss.getSheetByName(TARGET_SHEET_NAME);
   if (!sheet) {
-    sheet = ss.insertSheet(TARGET_SHEET_NAME, 0); // Đưa tab mới lên vị trí đầu tiên
+    sheet = ss.insertSheet(TARGET_SHEET_NAME, 0);
     setupSheetHeader(sheet);
-    Logger.log("Đã tạo thành công tab mới: " + TARGET_SHEET_NAME);
+  } else if (sheet.getLastRow() === 0) {
+    setupSheetHeader(sheet);
   } else {
-    if (sheet.getLastRow() === 0) {
-      setupSheetHeader(sheet);
+    if (sheet.getRange(1, 28).getValue() === "") {
+      sheet.getRange(1, 28).setValue("Địa chỉ thường trú ghi đúng như trên căn cước")
+        .setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
     }
-    Logger.log("Tab " + TARGET_SHEET_NAME + " đã sẵn sàng!");
+    if (sheet.getRange(1, 17).getValue() === "Địa chỉ thường trú (theo CCCD) Mới") {
+      sheet.getRange(1, 17).setValue("Địa chỉ thường trú ( theo địa sát nhập mới )");
+    }
   }
+  return sheet;
 }
 
 /**
@@ -39,6 +63,7 @@ function doGet() {
 
 /**
  * TIẾP NHẬN DỮ LIỆU POST TỪ VERCEL WEB APP
+ * Hỗ trợ action: "create" (mặc định), "lookup" (tra cứu CCCD), "update" (cập nhật/thay thế)
  */
 function doPost(e) {
   try {
@@ -46,9 +71,19 @@ function doPost(e) {
     if (e.postData && e.postData.contents) {
       formData = JSON.parse(e.postData.contents);
     } else {
-      formData = e.parameter;
+      formData = e.parameter || {};
     }
-    const result = submitCandidateForm(formData);
+
+    const action = (formData.action || "create").toString().trim().toLowerCase();
+    let result;
+    if (action === "lookup") {
+      result = lookupCandidateByCccd(formData.cccd);
+    } else if (action === "update") {
+      result = updateCandidateForm(formData);
+    } else {
+      result = submitCandidateForm(formData);
+    }
+
     return ContentService.createTextOutput(JSON.stringify(result))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (error) {
@@ -57,124 +92,347 @@ function doPost(e) {
   }
 }
 
+// =================================================================
+// CÁC HÀM TIỆN ÍCH CHUẨN HÓA & TÌM KIẾM CCCD
+// =================================================================
+function normalizeInputCccd(val) {
+  return String(val || "").replace(/^'/, "").replace(/\D/g, "").trim();
+}
+
+function normalizeSheetCccd(rawVal, displayVal) {
+  let s = String(displayVal || rawVal || "").replace(/^'/, "").replace(/\D/g, "").trim();
+  if (s.length >= 9 && s.length < 12) {
+    // Khôi phục số 0 ở đầu nếu Google Sheets lỡ lưu dạng số
+    s = s.padStart(12, "0");
+  }
+  return s;
+}
+
+function cleanDisplayText(displayVal, rawVal) {
+  const s = (displayVal !== undefined && displayVal !== null && displayVal !== "")
+    ? String(displayVal)
+    : String(rawVal || "");
+  return s.replace(/^'/, "").trim();
+}
+
+function formatDateForInput(rawVal, displayVal) {
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return Utilities.formatDate(rawVal, "GMT+7", "yyyy-MM-dd");
+  }
+  const s = cleanDisplayText(displayVal, rawVal);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return s;
+  }
+  const dmy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmy) {
+    return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+  }
+  return s;
+}
+
+function formatSubmitTime(rawVal, displayVal) {
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return Utilities.formatDate(rawVal, "GMT+7", "dd/MM/yyyy HH:mm:ss");
+  }
+  return cleanDisplayText(displayVal, rawVal);
+}
+
+function splitDobParts(dobStr) {
+  let day = "", month = "", year = "";
+  if (dobStr) {
+    const parts = String(dobStr).split("-");
+    if (parts.length === 3) {
+      year = parts[0];
+      month = parts[1];
+      day = parts[2];
+    }
+  }
+  return { day: day, month: month, year: year };
+}
+
 /**
- * 3. TIẾP NHẬN DỮ LIỆU & LƯU VÀO SHEET + DRIVE
+ * Tìm dòng ứng viên theo Số CCCD (ưu tiên bản mới nhất nếu trước đây từng có dòng trùng)
  */
-function submitCandidateForm(formData) {
+function findCandidateRowByCccd(sheet, targetCccd) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2 || !targetCccd) return null;
+
+  const numRows = lastRow - 1;
+  const numCols = Math.max(sheet.getLastColumn(), SHEET_HEADERS.length);
+  const dataRange = sheet.getRange(2, 1, numRows, numCols);
+  const rawValues = dataRange.getValues();
+  const displayValues = dataRange.getDisplayValues();
+
+  // Quét từ dòng mới nhất lên trên
+  for (let i = rawValues.length - 1; i >= 0; i--) {
+    const cccdCol = normalizeSheetCccd(rawValues[i][13], displayValues[i][13]); // Cột N (index 13)
+    const idHrmCol = normalizeSheetCccd(rawValues[i][2], displayValues[i][2]);  // Cột C (index 2)
+    if (cccdCol === targetCccd || idHrmCol === targetCccd) {
+      return {
+        rowIndex: i + 2,
+        rawRow: rawValues[i],
+        displayRow: displayValues[i]
+      };
+    }
+  }
+  return null;
+}
+
+function buildRowArray(formData, submitTime, links) {
+  const dobParts = splitDobParts(formData.dob);
+  const cccdNorm = normalizeInputCccd(formData.cccd);
+  const idHrmNorm = String(formData.idHrm || cccdNorm).replace(/^'/, "").trim();
+
+  return [
+    submitTime,
+    formData.maNv || "",
+    "'" + idHrmNorm,
+    formData.hoTenVn || "",
+    formData.hoTenEn || "",
+    formData.gioiTinh || "",
+    dobParts.day,
+    dobParts.month,
+    dobParts.year,
+    formData.dob || "",
+    formData.quocTich || "Việt Nam",
+    formData.danToc || "",
+    "'" + String(formData.dienThoai || "").replace(/^'/, "").trim(),
+    "'" + cccdNorm,
+    formData.ngayCapCccd || "",
+    formData.noiCapCccd || "",
+    formData.diaChiThuongTru || "",
+    formData.email || "",
+    links.front,
+    links.back,
+    links.sms,
+    links.vneid,
+    links.chuHo,
+    links.quanHe,
+    "'" + String(formData.soTaiKhoan || "").replace(/^'/, "").trim(),
+    formData.chuTaiKhoan || "",
+    formData.tenNganHang || "",
+    formData.diaChiThuongTruNganHang || ""
+  ];
+}
+
+// =================================================================
+// 3. TRA CỨU HỒ SƠ THEO SỐ CCCD
+// =================================================================
+function lookupCandidateByCccd(cccdInput) {
   try {
-    // Kết nối Google Sheet
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    let sheet = ss.getSheetByName(TARGET_SHEET_NAME);
-    if (!sheet) {
-      sheet = ss.insertSheet(TARGET_SHEET_NAME, 0);
-      setupSheetHeader(sheet);
-    } else if (sheet.getLastRow() === 0) {
-      setupSheetHeader(sheet);
-    } else {
-      // Đảm bảo tiêu đề cột AB luôn có nếu sheet đã tồn tại từ trước
-      if (sheet.getRange(1, 28).getValue() === "") {
-        sheet.getRange(1, 28).setValue("Địa chỉ thường trú ghi đúng như trên căn cước")
-          .setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
-      }
-      if (sheet.getRange(1, 17).getValue() === "Địa chỉ thường trú (theo CCCD) Mới") {
-        sheet.getRange(1, 17).setValue("Địa chỉ thường trú ( theo địa sát nhập mới )");
-      }
+    const targetCccd = normalizeInputCccd(cccdInput);
+    if (!/^\d{12}$/.test(targetCccd)) {
+      return {
+        success: false,
+        message: "Vui lòng nhập đúng 12 chữ số CCCD để tra cứu."
+      };
     }
 
-    // Kết nối thư mục Drive lưu ảnh
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ensureSheetReady(ss);
+    const found = findCandidateRowByCccd(sheet, targetCccd);
+
+    if (!found) {
+      return {
+        success: true,
+        found: false,
+        message: `Không tìm thấy hồ sơ nào với số CCCD ${targetCccd}. Vui lòng kiểm tra lại hoặc chọn "Nộp hồ sơ mới".`
+      };
+    }
+
+    const raw = found.rawRow;
+    const disp = found.displayRow;
+    const cccdValue = normalizeSheetCccd(raw[13], disp[13]) || targetCccd;
+    const idHrmValue = normalizeSheetCccd(raw[2], disp[2]) || cleanDisplayText(disp[2], raw[2]) || cccdValue;
+
+    return {
+      success: true,
+      found: true,
+      rowIndex: found.rowIndex,
+      data: {
+        submitTime: formatSubmitTime(raw[0], disp[0]),
+        maNv: cleanDisplayText(disp[1], raw[1]),
+        idHrm: idHrmValue,
+        hoTenVn: cleanDisplayText(disp[3], raw[3]),
+        hoTenEn: cleanDisplayText(disp[4], raw[4]),
+        gioiTinh: cleanDisplayText(disp[5], raw[5]),
+        dob: formatDateForInput(raw[9], disp[9]),
+        quocTich: cleanDisplayText(disp[10], raw[10]) || "Việt Nam",
+        danToc: cleanDisplayText(disp[11], raw[11]),
+        dienThoai: cleanDisplayText(disp[12], raw[12]),
+        cccd: cccdValue,
+        ngayCapCccd: formatDateForInput(raw[14], disp[14]),
+        noiCapCccd: cleanDisplayText(disp[15], raw[15]),
+        diaChiThuongTru: cleanDisplayText(disp[16], raw[16]),
+        email: cleanDisplayText(disp[17], raw[17]),
+        cccdFrontLink: cleanDisplayText(disp[18], raw[18]),
+        cccdBackLink: cleanDisplayText(disp[19], raw[19]),
+        smsLink: cleanDisplayText(disp[20], raw[20]),
+        vneidLink: cleanDisplayText(disp[21], raw[21]),
+        vneidChuHoLink: cleanDisplayText(disp[22], raw[22]),
+        vneidQuanHeLink: cleanDisplayText(disp[23], raw[23]),
+        soTaiKhoan: cleanDisplayText(disp[24], raw[24]),
+        chuTaiKhoan: cleanDisplayText(disp[25], raw[25]),
+        tenNganHang: cleanDisplayText(disp[26], raw[26]),
+        diaChiThuongTruNganHang: cleanDisplayText(disp[27], raw[27])
+      }
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: "Lỗi khi tra cứu hồ sơ: " + error.toString()
+    };
+  }
+}
+
+// =================================================================
+// 4. NỘP HỒ SƠ MỚI (NGĂN CHẶN TRÙNG SỐ CCCD)
+// =================================================================
+function submitCandidateForm(formData) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.tryLock(25000);
+
+    const cccdNorm = normalizeInputCccd(formData.cccd);
+    if (!/^\d{12}$/.test(cccdNorm)) {
+      return {
+        success: false,
+        message: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số CCCD."
+      };
+    }
+
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ensureSheetReady(ss);
+
+    // Kiểm tra trùng CCCD trước khi tải ảnh & ghi Sheet
+    const existing = findCandidateRowByCccd(sheet, cccdNorm);
+    if (existing) {
+      return {
+        success: false,
+        duplicate: true,
+        cccd: cccdNorm,
+        message: `Số CCCD ${cccdNorm} đã nộp hồ sơ trước đó! Mỗi số CCCD chỉ được đăng ký 1 lần. Vui lòng chọn mục "Cập nhật / Thay thế thông tin" để xem và chỉnh sửa lại hồ sơ của bạn.`
+      };
+    }
+
     const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
 
-    // Tải lên 6 ảnh minh chứng và lấy đường dẫn
-    const cccdFrontLink = saveBase64File(formData.fileCccdFront, "CCCD_Truoc_" + formData.cccd, folder);
-    const cccdBackLink = saveBase64File(formData.fileCccdBack, "CCCD_Sau_" + formData.cccd, folder);
-    const smsLink = saveBase64File(formData.fileSms, "SMS_" + formData.cccd, folder);
-    const vneidLink = saveBase64File(formData.fileVneid, "VNeID_DinhDanh2_" + formData.cccd, folder);
-    const vneidChuHoLink = saveBase64File(formData.fileVneidChuHo, "VNeID_ChuHo_" + formData.cccd, folder);
-    const vneidQuanHeLink = saveBase64File(formData.fileVneidQuanHe, "VNeID_QuanHe_" + formData.cccd, folder);
-
-    // Tách Ngày - Tháng - Năm sinh
-    let day = "", month = "", year = "";
-    if (formData.dob) {
-      const parts = formData.dob.split("-");
-      if (parts.length === 3) {
-        year = parts[0];
-        month = parts[1];
-        day = parts[2];
-      }
-    }
+    const links = {
+      front: saveBase64File(formData.fileCccdFront, "CCCD_Truoc_" + cccdNorm, folder),
+      back: saveBase64File(formData.fileCccdBack, "CCCD_Sau_" + cccdNorm, folder),
+      sms: saveBase64File(formData.fileSms, "SMS_" + cccdNorm, folder),
+      vneid: saveBase64File(formData.fileVneid, "VNeID_DinhDanh2_" + cccdNorm, folder),
+      chuHo: saveBase64File(formData.fileVneidChuHo, "VNeID_ChuHo_" + cccdNorm, folder),
+      quanHe: saveBase64File(formData.fileVneidQuanHe, "VNeID_QuanHe_" + cccdNorm, folder)
+    };
 
     const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss");
-
-    // Dữ liệu dòng (đã bỏ Trình độ và Chuyên ngành)
-    const rowData = [
-      submitTime,
-      formData.maNv || "",
-      "'" + (formData.idHrm || ""),
-      formData.hoTenVn || "",
-      formData.hoTenEn || "",
-      formData.gioiTinh || "",
-      day,
-      month,
-      year,
-      formData.dob || "",
-      formData.quocTich || "Việt Nam",
-      formData.danToc || "",
-      "'" + (formData.dienThoai || ""),
-      "'" + (formData.cccd || ""),
-      formData.ngayCapCccd || "",
-      formData.noiCapCccd || "",
-      formData.diaChiThuongTru || "",
-      formData.email || "",
-      cccdFrontLink,
-      cccdBackLink,
-      smsLink,
-      vneidLink,
-      vneidChuHoLink,
-      vneidQuanHeLink,
-      "'" + (formData.soTaiKhoan || ""),
-      formData.chuTaiKhoan || "",
-      formData.tenNganHang || "",
-      formData.diaChiThuongTruNganHang || ""
-    ];
+    const rowData = buildRowArray(formData, submitTime, links);
 
     sheet.appendRow(rowData);
 
-    // Tự động gửi Email thông báo tới HR (tainguyenhr.dev@gmail.com)
     try {
-      sendNotificationEmail(formData, submitTime, {
-        front: cccdFrontLink,
-        back: cccdBackLink,
-        sms: smsLink,
-        vneid: vneidLink,
-        chuHo: vneidChuHoLink,
-        quanHe: vneidQuanHeLink
-      });
+      sendNotificationEmail(formData, submitTime, links, false);
     } catch (eMail) {
       Logger.log("Lỗi gửi mail: " + eMail);
     }
 
-    return { 
-      success: true, 
-      message: "Hồ sơ đã được gửi thành công đến Cty TNHH AGARI! Bộ phận nhân sự sẽ kiểm tra và phản hồi sớm." 
+    return {
+      success: true,
+      message: "Hồ sơ đã được gửi thành công đến Cty TNHH AGARI! Bộ phận nhân sự sẽ kiểm tra và phản hồi sớm."
     };
   } catch (error) {
     return { success: false, message: "Lỗi trong quá trình gửi: " + error.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+// =================================================================
+// 5. CẬP NHẬT / THAY THẾ THÔNG TIN HỒ SƠ ĐÃ NỘP (GHI ĐÈ ĐÚNG DÒNG)
+// =================================================================
+function updateCandidateForm(formData) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.tryLock(25000);
+
+    const cccdNorm = normalizeInputCccd(formData.cccd);
+    if (!/^\d{12}$/.test(cccdNorm)) {
+      return {
+        success: false,
+        message: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số CCCD."
+      };
+    }
+
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ensureSheetReady(ss);
+    const existing = findCandidateRowByCccd(sheet, cccdNorm);
+
+    if (!existing) {
+      return {
+        success: false,
+        message: `Không tìm thấy hồ sơ gốc của số CCCD ${cccdNorm} để cập nhật. Vui lòng chuyển sang mục "Nộp hồ sơ mới".`
+      };
+    }
+
+    const raw = existing.rawRow;
+    const disp = existing.displayRow;
+    const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
+    const tsTag = Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss");
+
+    function resolveImageLink(fileObj, prefix, existingColIdx) {
+      if (fileObj && fileObj.base64) {
+        return saveBase64File(fileObj, `${prefix}_${cccdNorm}_CapNhat_${tsTag}`, folder);
+      }
+      return cleanDisplayText(disp[existingColIdx], raw[existingColIdx]);
+    }
+
+    const links = {
+      front: resolveImageLink(formData.fileCccdFront, "CCCD_Truoc", 18),
+      back: resolveImageLink(formData.fileCccdBack, "CCCD_Sau", 19),
+      sms: resolveImageLink(formData.fileSms, "SMS", 20),
+      vneid: resolveImageLink(formData.fileVneid, "VNeID_DinhDanh2", 21),
+      chuHo: resolveImageLink(formData.fileVneidChuHo, "VNeID_ChuHo", 22),
+      quanHe: resolveImageLink(formData.fileVneidQuanHe, "VNeID_QuanHe", 23)
+    };
+
+    const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss") + " (Cập nhật)";
+    const updatedRow = buildRowArray(formData, submitTime, links);
+
+    sheet.getRange(existing.rowIndex, 1, 1, SHEET_HEADERS.length).setValues([updatedRow]);
+
+    try {
+      sendNotificationEmail(formData, submitTime, links, true);
+    } catch (eMail) {
+      Logger.log("Lỗi gửi mail cập nhật: " + eMail);
+    }
+
+    return {
+      success: true,
+      message: "Đã cập nhật và lưu thông tin mới thành công! Hệ thống và Google Sheet đã ghi nhận bản cập nhật mới nhất của bạn."
+    };
+  } catch (error) {
+    return { success: false, message: "Lỗi khi cập nhật hồ sơ: " + error.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
 /**
- * 4. GỬI EMAIL THÔNG BÁO CHO QUẢN LÝ
+ * 6. GỬI EMAIL THÔNG BÁO CHO QUẢN LÝ
  */
-function sendNotificationEmail(data, submitTime, links) {
-  const subject = `[HỒ SƠ MỚI AGARI] - ${data.hoTenVn} - CCCD: ${data.cccd}`;
+function sendNotificationEmail(data, submitTime, links, isUpdate) {
+  const tag = isUpdate ? "[CẬP NHẬT HỒ SƠ AGARI]" : "[HỒ SƠ MỚI AGARI]";
+  const subtitle = isUpdate ? "Thông báo: Ứng viên vừa cập nhật / thay thế thông tin hồ sơ" : "Thông báo: Tiếp nhận hồ sơ nhân viên mới";
+  const subject = `${tag} - ${data.hoTenVn} - CCCD: ${data.cccd}`;
   const htmlBody = `
     <div style="font-family: Arial, sans-serif; color: #333; max-width: 650px; border: 1px solid #0f766e; border-radius: 8px; overflow: hidden;">
-      <div style="background-color: #0f766e; color: white; padding: 15px 20px;">
+      <div style="background-color: ${isUpdate ? '#b45309' : '#0f766e'}; color: white; padding: 15px 20px;">
         <h2 style="margin: 0; font-size: 20px;">CÔNG TY TNHH AGARI</h2>
-        <p style="margin: 5px 0 0; font-size: 13px;">Thông báo: Tiếp nhận hồ sơ nhân viên mới</p>
+        <p style="margin: 5px 0 0; font-size: 13px;">${subtitle}</p>
       </div>
       <div style="padding: 20px;">
-        <p><strong>Thời gian nộp:</strong> ${submitTime}</p>
+        <p><strong>Thời gian:</strong> ${submitTime}</p>
         <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
           <tr style="background: #f0fdfa;"><td style="padding: 8px; border: 1px solid #ddd; width: 40%;"><strong>Họ tên (VN):</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${data.hoTenVn}</td></tr>
           <tr><td style="padding: 8px; border: 1px solid #ddd;"><strong>Họ tên (EN):</strong></td><td style="padding: 8px; border: 1px solid #ddd;">${data.hoTenEn}</td></tr>
@@ -231,18 +489,7 @@ function getOrCreateFolder(folderName) {
 }
 
 function setupSheetHeader(sheet) {
-  const headers = [
-    "Thời gian nộp", "Mã nhân viên", "ID HRM (CCCD)", "Họ tên VN - có dấu",
-    "Họ tên EN - không dấu", "Giới tính", "Ngày sinh", "Tháng sinh", "Năm sinh",
-    "Ngày tháng năm sinh", "Quốc tịch", "Dân tộc", "Điện thoại (Thuê bao chính chủ)",
-    "Số CCCD", "Ngày cấp CCCD", "Nơi cấp CCCD", "Địa chỉ thường trú ( theo địa sát nhập mới )",
-    "Email", "Link Ảnh CCCD Mặt trước", "Link Ảnh CCCD Mặt sau",
-    "Link Ảnh SMS xác minh thuê bao chính chủ", "Ảnh VneID Định danh mức 2",
-    "Ảnh Chủ hộ VneID", "Ảnh VneID thể hiện mối quan hệ",
-    "Số tài khoản", "Chủ tài khoản EN - không dấu", "Tên ngân hàng",
-    "Địa chỉ thường trú ghi đúng như trên căn cước"
-  ];
-  sheet.appendRow(headers);
-  sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
+  sheet.appendRow(SHEET_HEADERS);
+  sheet.getRange(1, 1, 1, SHEET_HEADERS.length).setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
   sheet.setFrozenRows(1);
 }

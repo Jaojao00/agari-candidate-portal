@@ -53,8 +53,77 @@
       <p class="text-teal-100 text-xs sm:text-sm mt-1">Vui lòng kiểm tra và nhập đúng thông tin theo Căn cước công dân và tài khoản chính chủ.</p>
     </div>
 
+    <!-- Thanh chuyển đổi chế độ: Nộp mới / Cập nhật - Thay thế -->
+    <div class="bg-slate-50 border-b border-slate-200 px-5 sm:px-8 pt-4 pb-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button type="button" id="tabCreate" onclick="switchMode('create')" class="py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition shadow-sm bg-teal-700 text-white">
+          <i class="fa-solid fa-file-circle-plus"></i> NỘP HỒ SƠ MỚI
+        </button>
+        <button type="button" id="tabUpdate" onclick="switchMode('update')" class="py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100">
+          <i class="fa-solid fa-pen-to-square"></i> CẬP NHẬT / THAY THẾ THÔNG TIN
+        </button>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-2 text-center">
+        <i class="fa-solid fa-circle-info text-teal-600"></i>
+        Mỗi số CCCD chỉ được nộp mới <strong>duy nhất 1 lần</strong>. Nếu đã nộp và muốn chỉnh sửa hoặc thay ảnh, hãy chọn <strong>Cập nhật / Thay thế thông tin</strong>.
+      </p>
+    </div>
+
+    <!-- Khu vực Tra cứu CCCD để Cập nhật / Thay thế -->
+    <div id="updatePanel" class="hidden p-5 sm:p-8 space-y-6">
+      <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5">
+        <h3 class="text-sm sm:text-base font-bold text-amber-900 flex items-center gap-2 mb-1">
+          <i class="fa-solid fa-magnifying-glass"></i> TRA CỨU HỒ SƠ ĐÃ NỘP THEO SỐ CCCD
+        </h3>
+        <p class="text-xs text-amber-800 mb-3">Nhập đúng 12 chữ số CCCD đã đăng ký trước đó để xem toàn bộ thông tin cũ và chỉnh sửa, thay thế.</p>
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input type="text" id="lookupCccdInput" inputmode="numeric" maxlength="12" oninput="this.value = this.value.replace(/\D/g, '')" onkeydown="if(event.key==='Enter'){event.preventDefault();handleLookupCccd();}" class="flex-1 border border-amber-300 bg-white rounded-xl px-3.5 py-2.5 text-sm font-semibold tracking-wider focus:ring-2 focus:ring-amber-500 outline-none" placeholder="Nhập 12 chữ số CCCD (VD: 086092008785)">
+          <button type="button" id="lookupBtn" onclick="handleLookupCccd()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow transition flex items-center justify-center gap-2 shrink-0">
+            <i class="fa-solid fa-search"></i> TRA CỨU HỒ SƠ
+          </button>
+        </div>
+        <div id="lookupStatus" class="hidden mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium"></div>
+      </div>
+
+      <!-- Kết quả thông tin đã nộp trước đó -->
+      <div id="lookupResultCard" class="hidden bg-white border-2 border-teal-200 rounded-2xl shadow-md overflow-hidden">
+        <div class="bg-teal-700 text-white px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="font-bold text-sm sm:text-base flex items-center gap-2">
+              <i class="fa-solid fa-circle-check text-emerald-300"></i> THÔNG TIN HỒ SƠ HIỆN TẠI
+            </h4>
+            <p id="summarySubmitTime" class="text-[11px] text-teal-100 mt-0.5"></p>
+          </div>
+          <button type="button" onclick="enterEditMode()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs sm:text-sm px-4 py-2 rounded-xl shadow transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-pen-to-square"></i> CẬP NHẬT THÔNG TIN
+          </button>
+        </div>
+        <div id="lookupSummaryBody" class="p-4 sm:p-6 space-y-5 text-xs sm:text-sm"></div>
+        <div class="bg-slate-50 border-t border-slate-200 px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <p class="text-xs text-slate-500">Kiểm tra lại thông tin phía trên. Bấm nút bên cạnh để sửa hoặc thay thế ảnh.</p>
+          <button type="button" onclick="enterEditMode()" class="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm px-6 py-2.5 rounded-xl shadow transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-pen-to-square"></i> CẬP NHẬT THÔNG TIN
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Form Container -->
     <form id="candidateForm" onsubmit="handleFormSubmit(event)" class="p-5 sm:p-8 space-y-8">
+      <!-- Banner chế độ Đang chỉnh sửa -->
+      <div id="editModeBanner" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1">
+          <div class="font-extrabold text-amber-900 text-xs sm:text-sm flex items-center gap-2">
+            <i class="fa-solid fa-rotate"></i> ĐANG CHỈNH SỬA / THAY THẾ HỒ SƠ — CCCD: <span id="editBannerCccd" class="underline"></span>
+          </div>
+          <p class="text-[11px] sm:text-xs text-amber-800">
+            Hãy sửa các thông tin cần thay đổi bên dưới. Với 6 mục hình ảnh, <strong>bỏ trống nếu muốn giữ nguyên ảnh cũ</strong> hoặc chọn tệp mới để thay thế, sau đó bấm <strong>LƯU VÀ TẢI LÊN</strong>.
+          </p>
+        </div>
+        <button type="button" onclick="backToLookupSummary()" class="bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold text-xs px-3.5 py-2 rounded-xl shrink-0 transition">
+          <i class="fa-solid fa-arrow-left mr-1"></i> Quay lại xem hồ sơ
+        </button>
+      </div>
 
       <!-- Section 1: Thông tin cá nhân -->
       <div>
@@ -118,7 +187,8 @@
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Số CCCD (12 số) <span class="text-red-500">*</span></label>
-            <input type="text" name="cccd" pattern="[0-9]{12}" maxlength="12" required class="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 outline-none" placeholder="12 chữ số CCCD">
+            <input type="text" name="cccd" id="cccdInput" pattern="[0-9]{12}" maxlength="12" oninput="handleCreateCccdInput(this)" onblur="checkDuplicateCccdHint(this.value)" required class="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 outline-none" placeholder="12 chữ số CCCD">
+            <div id="cccdDuplicateHint" class="hidden mt-1.5 p-2 rounded-lg bg-amber-50 border border-amber-300 text-[11px] text-amber-900"></div>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Ngày cấp CCCD <span class="text-red-500">*</span></label>
@@ -155,61 +225,67 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <!-- 1. CCCD trước -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
-            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Link Ảnh CCCD Mặt trước <span class="text-red-500">*</span></label>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Link Ảnh CCCD Mặt trước <span class="text-red-500 image-req-star">*</span></label>
+            <div id="imgStatus_fileCccdFront" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileCccdFront" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
 
           <!-- 2. CCCD sau -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
-            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Link Ảnh CCCD Mặt sau <span class="text-red-500">*</span></label>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Link Ảnh CCCD Mặt sau <span class="text-red-500 image-req-star">*</span></label>
+            <div id="imgStatus_fileCccdBack" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileCccdBack" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
 
           <!-- 3. SMS (KÈM NÚT HƯỚNG DẪN) -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
             <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700 uppercase">Link Ảnh SMS xác minh chính chủ <span class="text-red-500">*</span></label>
+              <label class="block text-xs font-bold text-slate-700 uppercase">Link Ảnh SMS xác minh chính chủ <span class="text-red-500 image-req-star">*</span></label>
               <button type="button" onclick="openGuide('sms')" class="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] px-2.5 py-0.5 rounded-full shadow-sm transition">
                 <i class="fa-solid fa-circle-question"></i> HƯỚNG DẪN
               </button>
             </div>
             <p class="text-[11px] text-slate-400 mb-1">Ảnh chụp tin nhắn TTTB gửi 1414</p>
+            <div id="imgStatus_fileSms" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileSms" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
 
           <!-- 4. VNeID Mức 2 (KÈM NÚT HƯỚNG DẪN) -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
             <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh VneID Định danh mức 2 <span class="text-red-500">*</span></label>
+              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh VneID Định danh mức 2 <span class="text-red-500 image-req-star">*</span></label>
               <button type="button" onclick="openGuide('vneid2')" class="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] px-2.5 py-0.5 rounded-full shadow-sm transition">
                 <i class="fa-solid fa-circle-question"></i> HƯỚNG DẪN
               </button>
             </div>
             <p class="text-[11px] text-slate-400 mb-1">Ảnh chụp màn hình ứng dụng VNeID</p>
+            <div id="imgStatus_fileVneid" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileVneid" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
 
           <!-- 5. Ảnh Chủ hộ VneID (KÈM NÚT HƯỚNG DẪN) -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
             <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh Chủ hộ VneID <span class="text-red-500">*</span></label>
+              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh Chủ hộ VneID <span class="text-red-500 image-req-star">*</span></label>
               <button type="button" onclick="openGuide('chuho')" class="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] px-2.5 py-0.5 rounded-full shadow-sm transition">
                 <i class="fa-solid fa-circle-question"></i> HƯỚNG DẪN
               </button>
             </div>
             <p class="text-[11px] text-slate-400 mb-1">Ảnh thông tin cư trú phần chủ hộ trên VNeID</p>
+            <div id="imgStatus_fileVneidChuHo" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileVneidChuHo" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
 
           <!-- 6. Ảnh VneID thể hiện mối quan hệ (KÈM NÚT HƯỚNG DẪN) -->
           <div class="p-3 bg-teal-50/50 border border-teal-100 rounded-xl">
             <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh VneID thể hiện mối quan hệ <span class="text-red-500">*</span></label>
+              <label class="block text-xs font-bold text-slate-700 uppercase">Ảnh VneID thể hiện mối quan hệ <span class="text-red-500 image-req-star">*</span></label>
               <button type="button" onclick="openGuide('quanhe')" class="inline-flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] px-2.5 py-0.5 rounded-full shadow-sm transition">
                 <i class="fa-solid fa-circle-question"></i> HƯỚNG DẪN
               </button>
             </div>
             <p class="text-[11px] text-slate-400 mb-1">Ảnh phần các thành viên khác trong hộ gia đình</p>
+            <div id="imgStatus_fileVneidQuanHe" class="hidden mb-1.5 text-[11px]"></div>
             <input type="file" id="fileVneidQuanHe" accept="image/*" required class="text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-teal-700 file:text-white hover:file:bg-teal-800">
           </div>
         </div>
@@ -246,8 +322,6 @@
             <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Chủ tài khoản EN - không dấu <span class="text-red-500">*</span></label>
             <input type="text" name="chuTaiKhoan" oninput="this.value = removeVietnameseTones(this.value).toUpperCase()" required class="w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 outline-none uppercase font-semibold" placeholder="NGUYEN VAN A">
           </div>
-          <a></a> 
-          <p></p>
           <div class="sm:col-span-2">
             <div class="flex items-center justify-between mb-1">
               <label class="block text-xs font-bold text-slate-600 uppercase">
@@ -528,81 +602,419 @@
       });
     }
 
+    let currentFormMode = 'create'; // 'create' | 'update'
+    let loadedRecord = null;
+    let lastCheckedCreateCccd = '';
+
+    const IMAGE_FIELDS = [
+      { id: 'fileCccdFront', key: 'fileCccdFront', linkKey: 'cccdFrontLink', label: 'Ảnh CCCD Mặt trước' },
+      { id: 'fileCccdBack', key: 'fileCccdBack', linkKey: 'cccdBackLink', label: 'Ảnh CCCD Mặt sau' },
+      { id: 'fileSms', key: 'fileSms', linkKey: 'smsLink', label: 'Ảnh SMS xác minh chính chủ' },
+      { id: 'fileVneid', key: 'fileVneid', linkKey: 'vneidLink', label: 'Ảnh VNeID Định danh mức 2' },
+      { id: 'fileVneidChuHo', key: 'fileVneidChuHo', linkKey: 'vneidChuHoLink', label: 'Ảnh Chủ hộ VNeID' },
+      { id: 'fileVneidQuanHe', key: 'fileVneidQuanHe', linkKey: 'vneidQuanHeLink', label: 'Ảnh VNeID thể hiện mối quan hệ' }
+    ];
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    async function postToApi(payload) {
+      const response = await fetch('/api/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const resText = await response.text();
+      try {
+        return JSON.parse(resText);
+      } catch (jsonErr) {
+        if (response.status === 413) {
+          throw new Error("Dung lượng ảnh vượt quá giới hạn hệ thống. Vui lòng chụp lại hoặc thử lại.");
+        } else if (response.status === 504) {
+          throw new Error("Quá thời gian xử lý khi tải ảnh lên máy chủ Google. Vui lòng bấm gửi lại.");
+        }
+        throw new Error("Máy chủ phản hồi không đúng định dạng JSON (" + response.status + "): " + (resText.substring(0, 100) || "Trống"));
+      }
+    }
+
+    function resetSubmitButton() {
+      const btn = document.getElementById("submitBtn");
+      btn.disabled = false;
+      if (currentFormMode === 'update') {
+        btn.className = "w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition duration-200 flex items-center justify-center space-x-2";
+        btn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> <span>LƯU VÀ TẢI LÊN THÔNG TIN MỚI</span>`;
+      } else {
+        btn.className = "w-full bg-teal-700 hover:bg-teal-800 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg transition duration-200 flex items-center justify-center space-x-2";
+        btn.innerHTML = `<span>XÁC NHẬN VÀ GỬI HỒ SƠ</span> <i class="fa-solid fa-paper-plane"></i>`;
+      }
+    }
+
+    function setTabStyles(activeMode) {
+      const tabCreate = document.getElementById("tabCreate");
+      const tabUpdate = document.getElementById("tabUpdate");
+      if (activeMode === 'create') {
+        tabCreate.className = "py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition shadow-sm bg-teal-700 text-white";
+        tabUpdate.className = "py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100";
+      } else {
+        tabCreate.className = "py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition border border-teal-200 bg-white text-teal-800 hover:bg-teal-50";
+        tabUpdate.className = "py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition shadow-sm bg-amber-600 text-white";
+      }
+    }
+
+    function setFormCreateDefaults() {
+      currentFormMode = 'create';
+      loadedRecord = null;
+      lastCheckedCreateCccd = '';
+
+      const formEl = document.getElementById("candidateForm");
+      formEl.reset();
+
+      const cccdEl = document.getElementById("cccdInput");
+      cccdEl.readOnly = false;
+      cccdEl.className = "w-full border rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-teal-500 outline-none";
+
+      document.getElementById("cccdDuplicateHint").classList.add("hidden");
+      document.getElementById("editModeBanner").classList.add("hidden");
+      document.getElementById("statusMessage").className = "hidden";
+
+      document.querySelectorAll('.image-req-star').forEach(el => el.classList.remove('hidden'));
+      IMAGE_FIELDS.forEach(item => {
+        const inputEl = document.getElementById(item.id);
+        const statusEl = document.getElementById("imgStatus_" + item.id);
+        inputEl.required = true;
+        statusEl.className = "hidden mb-1.5 text-[11px]";
+        statusEl.innerHTML = "";
+      });
+
+      resetSubmitButton();
+    }
+
+    function switchMode(mode) {
+      setTabStyles(mode);
+      const updatePanel = document.getElementById("updatePanel");
+      const formEl = document.getElementById("candidateForm");
+
+      if (mode === 'create') {
+        updatePanel.classList.add("hidden");
+        formEl.classList.remove("hidden");
+        setFormCreateDefaults();
+      } else {
+        formEl.classList.add("hidden");
+        updatePanel.classList.remove("hidden");
+        document.getElementById("statusMessage").className = "hidden";
+      }
+    }
+
+    function jumpToUpdateWithCccd(cccdVal) {
+      const cleanCccd = String(cccdVal || '').replace(/\D/g, '').slice(0, 12);
+      switchMode('update');
+      const lookupInput = document.getElementById("lookupCccdInput");
+      lookupInput.value = cleanCccd;
+      lookupInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (/^\d{12}$/.test(cleanCccd)) {
+        handleLookupCccd();
+      }
+    }
+
+    function handleCreateCccdInput(el) {
+      el.value = el.value.replace(/\D/g, '');
+      if (currentFormMode !== 'create') return;
+      const hintEl = document.getElementById("cccdDuplicateHint");
+      if (el.value.length < 12) {
+        lastCheckedCreateCccd = '';
+        hintEl.classList.add("hidden");
+      } else if (el.value.length === 12) {
+        checkDuplicateCccdHint(el.value);
+      }
+    }
+
+    async function checkDuplicateCccdHint(rawVal) {
+      if (currentFormMode !== 'create') return;
+      const cccd = String(rawVal || '').replace(/\D/g, '');
+      if (!/^\d{12}$/.test(cccd) || cccd === lastCheckedCreateCccd) return;
+      lastCheckedCreateCccd = cccd;
+
+      const hintEl = document.getElementById("cccdDuplicateHint");
+      try {
+        const res = await postToApi({ action: 'lookup', cccd: cccd });
+        if (currentFormMode === 'create' && res.success && res.found) {
+          hintEl.className = "mt-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 space-y-1.5";
+          hintEl.innerHTML = `
+            <p class="font-bold text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Số CCCD ${escapeHtml(cccd)} đã nộp hồ sơ trước đó! Mỗi số CCCD chỉ được điền mới 1 lần.</p>
+            <button type="button" onclick="jumpToUpdateWithCccd('${escapeHtml(cccd)}')" class="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg text-[11px] transition">
+              <i class="fa-solid fa-pen-to-square"></i> Xem &amp; Cập nhật thông tin ngay
+            </button>
+          `;
+        } else {
+          hintEl.classList.add("hidden");
+        }
+      } catch (e) {
+        // Bỏ qua lỗi mạng nhẹ khi kiểm tra gợi ý
+      }
+    }
+
+    function renderSummaryRow(label, value) {
+      const safeVal = value ? escapeHtml(value) : '<span class="text-slate-400 italic">(Trống)</span>';
+      return `<div class="border-b border-slate-100 pb-2"><div class="text-[11px] font-bold text-slate-400 uppercase">${escapeHtml(label)}</div><div class="font-semibold text-slate-800 mt-0.5 break-words">${safeVal}</div></div>`;
+    }
+
+    function renderSummaryImageRow(label, url) {
+      if (url && /^https?:\/\//i.test(url)) {
+        return `<div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-teal-50/70 border border-teal-100">
+          <span class="font-bold text-slate-700 text-xs">${escapeHtml(label)}</span>
+          <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0 transition">
+            <i class="fa-solid fa-up-right-from-square"></i> Xem ảnh
+          </a>
+        </div>`;
+      }
+      return `<div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+        <span class="font-bold text-slate-600 text-xs">${escapeHtml(label)}</span>
+        <span class="text-[11px] text-red-600 font-semibold">Chưa có ảnh</span>
+      </div>`;
+    }
+
+    function renderLookupSummary(data) {
+      document.getElementById("summarySubmitTime").textContent = "Thời gian ghi nhận gần nhất: " + (data.submitTime || "—");
+      const body = document.getElementById("lookupSummaryBody");
+      body.innerHTML = `
+        <div>
+          <h5 class="font-bold text-teal-800 text-xs uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-user"></i> 1. Thông tin định danh &amp; cá nhân
+          </h5>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${renderSummaryRow("Mã nhân viên", data.maNv)}
+            ${renderSummaryRow("ID HRM (CCCD)", data.idHrm)}
+            ${renderSummaryRow("Họ tên VN (có dấu)", data.hoTenVn)}
+            ${renderSummaryRow("Họ tên EN (không dấu)", data.hoTenEn)}
+            ${renderSummaryRow("Giới tính", data.gioiTinh)}
+            ${renderSummaryRow("Ngày tháng năm sinh", data.dob)}
+            ${renderSummaryRow("Quốc tịch", data.quocTich)}
+            ${renderSummaryRow("Dân tộc", data.danToc)}
+          </div>
+        </div>
+        <div>
+          <h5 class="font-bold text-teal-800 text-xs uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-address-book"></i> 2. Liên hệ &amp; Địa chỉ sáp nhập mới
+          </h5>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${renderSummaryRow("Số điện thoại chính chủ", data.dienThoai)}
+            ${renderSummaryRow("Email cá nhân", data.email)}
+            ${renderSummaryRow("Số CCCD", data.cccd)}
+            ${renderSummaryRow("Ngày cấp CCCD", data.ngayCapCccd)}
+            <div class="sm:col-span-2">${renderSummaryRow("Nơi cấp CCCD", data.noiCapCccd)}</div>
+            <div class="sm:col-span-2">${renderSummaryRow("Địa chỉ thường trú (theo địa sát nhập mới)", data.diaChiThuongTru)}</div>
+          </div>
+        </div>
+        <div>
+          <h5 class="font-bold text-teal-800 text-xs uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-images"></i> 3. 6 ảnh minh chứng đã tải lên
+          </h5>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            ${IMAGE_FIELDS.map(f => renderSummaryImageRow(f.label, data[f.linkKey])).join('')}
+          </div>
+        </div>
+        <div>
+          <h5 class="font-bold text-teal-800 text-xs uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-credit-card"></i> 4. Ngân hàng &amp; Địa chỉ CCCD gốc
+          </h5>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="sm:col-span-2">${renderSummaryRow("Tên ngân hàng", data.tenNganHang)}</div>
+            ${renderSummaryRow("Số tài khoản", data.soTaiKhoan)}
+            ${renderSummaryRow("Chủ tài khoản EN", data.chuTaiKhoan)}
+            <div class="sm:col-span-2">${renderSummaryRow("Địa chỉ thường trú ghi đúng như trên căn cước", data.diaChiThuongTruNganHang)}</div>
+          </div>
+        </div>
+      `;
+      document.getElementById("lookupResultCard").classList.remove("hidden");
+    }
+
+    async function handleLookupCccd() {
+      const inputEl = document.getElementById("lookupCccdInput");
+      const statusEl = document.getElementById("lookupStatus");
+      const btn = document.getElementById("lookupBtn");
+      const resultCard = document.getElementById("lookupResultCard");
+
+      const cccd = inputEl.value.replace(/\D/g, '').trim();
+      if (!/^\d{12}$/.test(cccd)) {
+        resultCard.classList.add("hidden");
+        statusEl.className = "mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
+        statusEl.innerText = "Vui lòng nhập đủ 12 chữ số CCCD để tra cứu.";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang tìm...`;
+      resultCard.classList.add("hidden");
+      statusEl.className = "mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium bg-teal-50 text-teal-800 border border-teal-200 block";
+      statusEl.innerText = "Đang tra cứu dữ liệu hồ sơ trên hệ thống AGARI...";
+
+      try {
+        const res = await postToApi({ action: 'lookup', cccd: cccd });
+        if (res.success && res.found && res.data) {
+          loadedRecord = res.data;
+          statusEl.className = "hidden";
+          renderLookupSummary(res.data);
+        } else {
+          loadedRecord = null;
+          statusEl.className = "mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium bg-amber-100 text-amber-900 border border-amber-300 block";
+          statusEl.innerText = res.message || "Không tìm thấy hồ sơ với số CCCD này.";
+        }
+      } catch (err) {
+        statusEl.className = "mt-3 text-xs sm:text-sm p-3 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
+        statusEl.innerText = "Lỗi khi tra cứu: " + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-search"></i> TRA CỨU HỒ SƠ`;
+      }
+    }
+
+    function setSelectValue(selectEl, val) {
+      if (!selectEl) return;
+      const target = String(val || '').trim();
+      if (!target) {
+        selectEl.value = '';
+        return;
+      }
+      const hasOption = Array.from(selectEl.options).some(opt => opt.value === target);
+      if (!hasOption) {
+        const opt = document.createElement('option');
+        opt.value = target;
+        opt.textContent = target;
+        selectEl.appendChild(opt);
+      }
+      selectEl.value = target;
+    }
+
+    function enterEditMode() {
+      if (!loadedRecord) return;
+      currentFormMode = 'update';
+
+      const formEl = document.getElementById("candidateForm");
+      document.getElementById("updatePanel").classList.add("hidden");
+      formEl.classList.remove("hidden");
+
+      // Điền sẵn toàn bộ dữ liệu đã lưu trước đó
+      formEl.elements["maNv"].value = loadedRecord.maNv || "";
+      formEl.elements["idHrm"].value = loadedRecord.idHrm || loadedRecord.cccd || "";
+      formEl.elements["hoTenVn"].value = loadedRecord.hoTenVn || "";
+      formEl.elements["hoTenEn"].value = loadedRecord.hoTenEn || "";
+      setSelectValue(formEl.elements["gioiTinh"], loadedRecord.gioiTinh);
+      formEl.elements["dob"].value = loadedRecord.dob || "";
+      formEl.elements["quocTich"].value = loadedRecord.quocTich || "Việt Nam";
+      formEl.elements["danToc"].value = loadedRecord.danToc || "";
+      formEl.elements["dienThoai"].value = loadedRecord.dienThoai || "";
+      formEl.elements["email"].value = loadedRecord.email || "";
+
+      const cccdEl = document.getElementById("cccdInput");
+      cccdEl.value = loadedRecord.cccd || "";
+      cccdEl.readOnly = true;
+      cccdEl.className = "w-full border rounded-lg p-2.5 text-sm bg-slate-100 text-slate-600 font-semibold cursor-not-allowed outline-none";
+      document.getElementById("cccdDuplicateHint").classList.add("hidden");
+
+      formEl.elements["ngayCapCccd"].value = loadedRecord.ngayCapCccd || "";
+      setSelectValue(formEl.elements["noiCapCccd"], loadedRecord.noiCapCccd);
+      formEl.elements["diaChiThuongTru"].value = loadedRecord.diaChiThuongTru || "";
+
+      setSelectValue(formEl.elements["tenNganHang"], loadedRecord.tenNganHang);
+      formEl.elements["soTaiKhoan"].value = loadedRecord.soTaiKhoan || "";
+      formEl.elements["chuTaiKhoan"].value = loadedRecord.chuTaiKhoan || "";
+      formEl.elements["diaChiThuongTruNganHang"].value = loadedRecord.diaChiThuongTruNganHang || "";
+
+      // Ảnh cũ được giữ nguyên nếu không chọn file mới
+      document.querySelectorAll('.image-req-star').forEach(el => el.classList.add('hidden'));
+      IMAGE_FIELDS.forEach(item => {
+        const inputEl = document.getElementById(item.id);
+        const statusEl = document.getElementById("imgStatus_" + item.id);
+        const existingUrl = loadedRecord[item.linkKey];
+        inputEl.required = false;
+        inputEl.value = "";
+        statusEl.classList.remove("hidden");
+        if (existingUrl && /^https?:\/\//i.test(existingUrl)) {
+          statusEl.innerHTML = `<span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check"></i> Đã có ảnh</span> (<a href="${escapeHtml(existingUrl)}" target="_blank" rel="noopener noreferrer" class="underline text-teal-700 font-bold">Xem ảnh cũ</a>) — <span class="text-slate-500">Bỏ trống để giữ nguyên hoặc chọn tệp mới để thay thế</span>`;
+        } else {
+          statusEl.innerHTML = `<span class="text-amber-700 font-semibold"><i class="fa-solid fa-triangle-exclamation"></i> Chưa có ảnh — Chọn tệp bên dưới để bổ sung</span>`;
+        }
+      });
+
+      document.getElementById("editBannerCccd").textContent = loadedRecord.cccd || "";
+      document.getElementById("editModeBanner").classList.remove("hidden");
+      document.getElementById("statusMessage").className = "hidden";
+      resetSubmitButton();
+
+      formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function backToLookupSummary() {
+      document.getElementById("candidateForm").classList.add("hidden");
+      document.getElementById("updatePanel").classList.remove("hidden");
+    }
+
     async function handleFormSubmit(e) {
       e.preventDefault();
       const btn = document.getElementById("submitBtn");
       const status = document.getElementById("statusMessage");
+      const isUpdate = (currentFormMode === 'update');
 
       btn.disabled = true;
-      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải dữ liệu và ảnh lên AGARI...`;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> ${isUpdate ? 'Đang lưu và cập nhật thông tin mới lên AGARI...' : 'Đang tải dữ liệu và ảnh lên AGARI...'}`;
       status.className = "hidden";
 
       try {
         const formEl = document.getElementById("candidateForm");
         const formDataObj = Object.fromEntries(new FormData(formEl).entries());
+        formDataObj.action = isUpdate ? 'update' : 'create';
 
-        // Đọc và nén cả 6 file ảnh
-        formDataObj.fileCccdFront = await compressAndReadFile(document.getElementById("fileCccdFront").files[0]);
-        formDataObj.fileCccdBack = await compressAndReadFile(document.getElementById("fileCccdBack").files[0]);
-        formDataObj.fileSms = await compressAndReadFile(document.getElementById("fileSms").files[0]);
-        formDataObj.fileVneid = await compressAndReadFile(document.getElementById("fileVneid").files[0]);
-        formDataObj.fileVneidChuHo = await compressAndReadFile(document.getElementById("fileVneidChuHo").files[0]);
-        formDataObj.fileVneidQuanHe = await compressAndReadFile(document.getElementById("fileVneidQuanHe").files[0]);
-
-        // Kiểm tra chắc chắn cả 6 ảnh đã có dữ liệu hợp lệ trước khi gửi
-        const imageKeys = [
-          { key: 'fileCccdFront', label: 'Ảnh CCCD Mặt trước' },
-          { key: 'fileCccdBack', label: 'Ảnh CCCD Mặt sau' },
-          { key: 'fileSms', label: 'Ảnh SMS xác minh chính chủ' },
-          { key: 'fileVneid', label: 'Ảnh VNeID Định danh mức 2' },
-          { key: 'fileVneidChuHo', label: 'Ảnh Chủ hộ VNeID' },
-          { key: 'fileVneidQuanHe', label: 'Ảnh VNeID thể hiện mối quan hệ' }
-        ];
-
-        for (const item of imageKeys) {
-          if (!formDataObj[item.key] || !formDataObj[item.key].base64) {
-            throw new Error(`Chưa đọc được dữ liệu của "${item.label}". Vui lòng chọn lại ảnh này!`);
+        for (const item of IMAGE_FIELDS) {
+          const selectedFile = document.getElementById(item.id).files[0];
+          if (selectedFile) {
+            formDataObj[item.key] = await compressAndReadFile(selectedFile);
+            if (!formDataObj[item.key] || !formDataObj[item.key].base64) {
+              throw new Error(`Chưa đọc được dữ liệu của "${item.label}". Vui lòng chọn lại ảnh này!`);
+            }
+          } else if (!isUpdate) {
+            throw new Error(`Vui lòng tải lên "${item.label}"!`);
           }
         }
 
-        // Gửi qua Vercel API (/api/submit)
-        const response = await fetch('/api/submit', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(formDataObj)
-        });
-
-        const resText = await response.text();
-        let res;
-        try {
-          res = JSON.parse(resText);
-        } catch (jsonErr) {
-          if (response.status === 413) {
-            throw new Error("Dung lượng ảnh vượt quá giới hạn hệ thống. Vui lòng chụp lại hoặc thử lại.");
-          } else if (response.status === 504) {
-            throw new Error("Quá thời gian xử lý khi tải 6 ảnh lên máy chủ Google. Vui lòng bấm gửi lại.");
-          } else {
-            throw new Error("Máy chủ phản hồi không đúng định dạng JSON (" + response.status + "): " + (resText.substring(0, 100) || "Trống"));
-          }
-        }
-
-        btn.disabled = false;
-        btn.innerHTML = `<span>XÁC NHẬN VÀ GỬI HỒ SƠ</span> <i class="fa-solid fa-paper-plane"></i>`;
+        const res = await postToApi(formDataObj);
+        resetSubmitButton();
 
         if (res.success) {
-          status.className = "text-center p-4 rounded-xl font-medium bg-emerald-100 text-emerald-800 border border-emerald-300 block";
-          status.innerText = res.message;
-          formEl.reset();
+          status.className = "text-center p-4 rounded-xl font-medium bg-emerald-100 text-emerald-800 border border-emerald-300 block space-y-2";
+          if (isUpdate) {
+            const savedCccd = formDataObj.cccd;
+            status.innerHTML = `
+              <p class="font-bold"><i class="fa-solid fa-circle-check mr-1"></i> ${escapeHtml(res.message)}</p>
+              <button type="button" onclick="jumpToUpdateWithCccd('${escapeHtml(savedCccd)}')" class="inline-flex items-center gap-1.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold px-4 py-2 rounded-lg transition">
+                <i class="fa-solid fa-eye"></i> Xem lại hồ sơ sau khi cập nhật
+              </button>
+            `;
+          } else {
+            status.innerText = res.message;
+            formEl.reset();
+            lastCheckedCreateCccd = '';
+            document.getElementById("cccdDuplicateHint").classList.add("hidden");
+          }
+        } else if (res.duplicate) {
+          const dupCccd = res.cccd || formDataObj.cccd || '';
+          status.className = "text-center p-4 rounded-xl font-medium bg-amber-100 text-amber-900 border border-amber-400 block space-y-2.5";
+          status.innerHTML = `
+            <p class="font-bold text-red-700"><i class="fa-solid fa-ban mr-1"></i> ${escapeHtml(res.message)}</p>
+            <button type="button" onclick="jumpToUpdateWithCccd('${escapeHtml(dupCccd)}')" class="inline-flex items-center gap-2 bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-xl shadow transition">
+              <i class="fa-solid fa-pen-to-square"></i> Chuyển sang Cập nhật / Thay thế hồ sơ cho CCCD này
+            </button>
+          `;
         } else {
           status.className = "text-center p-4 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
           status.innerText = res.message || "Đã xảy ra lỗi khi gửi hồ sơ.";
         }
 
       } catch (err) {
-        btn.disabled = false;
-        btn.innerHTML = `<span>XÁC NHẬN VÀ GỬI HỒ SƠ</span> <i class="fa-solid fa-paper-plane"></i>`;
+        resetSubmitButton();
         status.className = "text-center p-4 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
         status.innerText = "Lỗi kết nối máy chủ: " + err.message;
       }
