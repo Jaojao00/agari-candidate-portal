@@ -70,7 +70,7 @@ function doGet() {
 
 /**
  * TIẾP NHẬN DỮ LIỆU POST TỪ VERCEL WEB APP
- * Hỗ trợ action: "create" (mặc định), "lookup" (tra cứu CCCD), "update" (cập nhật/thay thế)
+ * Hỗ trợ action: "create" (mặc định), "lookup", "upload_image", "update"
  */
 function doPost(e) {
   try {
@@ -85,6 +85,8 @@ function doPost(e) {
     let result;
     if (action === "lookup") {
       result = lookupCandidateByCccd(formData.cccd);
+    } else if (action === "upload_image") {
+      result = uploadSingleCandidateImage(formData);
     } else if (action === "update") {
       result = updateCandidateForm(formData);
     } else {
@@ -96,6 +98,43 @@ function doPost(e) {
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({ success: false, message: error.toString() }))
       .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+/**
+ * TẢI LÊN 1 ẢNH ĐƠN LẺ LÊN GOOGLE DRIVE (TỐI ƯU CHO MẠNG YẾU / ZALO / IPHONE)
+ */
+function uploadSingleCandidateImage(formData) {
+  try {
+    if (!formData || !formData.fileData || !formData.fileData.base64) {
+      return {
+        success: false,
+        message: "Thiếu dữ liệu ảnh để tải lên."
+      };
+    }
+
+    const safePrefix = String(formData.prefix || "IMG").replace(/[^a-zA-Z0-9_]/g, "");
+    const cccdNorm = normalizeInputCccd(formData.cccd) || "TEMP";
+    const tsTag = Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss");
+    const fileName = formData.isUpdate
+      ? `${safePrefix}_${cccdNorm}_CapNhat_${tsTag}`
+      : `${safePrefix}_${cccdNorm}`;
+
+    const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
+    const fileUrl = saveBase64File(formData.fileData, fileName, folder);
+
+    if (typeof fileUrl === "string" && /^https:\/\//i.test(fileUrl)) {
+      return { success: true, url: fileUrl };
+    }
+    return {
+      success: false,
+      message: fileUrl || "Không thể lưu ảnh lên Google Drive."
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: "Lỗi khi tải ảnh lên Drive: " + error.toString()
+    };
   }
 }
 
@@ -352,13 +391,20 @@ function submitCandidateForm(formData) {
 
     const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
 
+    function resolveCreateLink(preUrl, fileObj, prefix) {
+      if (typeof preUrl === "string" && /^https:\/\//i.test(preUrl.trim())) {
+        return preUrl.trim();
+      }
+      return saveBase64File(fileObj, `${prefix}_${cccdNorm}`, folder);
+    }
+
     const links = {
-      front: saveBase64File(formData.fileCccdFront, "CCCD_Truoc_" + cccdNorm, folder),
-      back: saveBase64File(formData.fileCccdBack, "CCCD_Sau_" + cccdNorm, folder),
-      sms: saveBase64File(formData.fileSms, "SMS_" + cccdNorm, folder),
-      vneid: saveBase64File(formData.fileVneid, "VNeID_DinhDanh2_" + cccdNorm, folder),
-      chuHo: saveBase64File(formData.fileVneidChuHo, "VNeID_ChuHo_" + cccdNorm, folder),
-      quanHe: saveBase64File(formData.fileVneidQuanHe, "VNeID_QuanHe_" + cccdNorm, folder)
+      front: resolveCreateLink(formData.cccdFrontLink, formData.fileCccdFront, "CCCD_Truoc"),
+      back: resolveCreateLink(formData.cccdBackLink, formData.fileCccdBack, "CCCD_Sau"),
+      sms: resolveCreateLink(formData.smsLink, formData.fileSms, "SMS"),
+      vneid: resolveCreateLink(formData.vneidLink, formData.fileVneid, "VNeID_DinhDanh2"),
+      chuHo: resolveCreateLink(formData.vneidChuHoLink, formData.fileVneidChuHo, "VNeID_ChuHo"),
+      quanHe: resolveCreateLink(formData.vneidQuanHeLink, formData.fileVneidQuanHe, "VNeID_QuanHe")
     };
 
     const submitTime = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss");
@@ -435,7 +481,10 @@ function updateCandidateForm(formData) {
     const folder = getOrCreateFolder(UPLOAD_FOLDER_NAME);
     const tsTag = Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss");
 
-    function resolveImageLink(fileObj, prefix, existingColIdx) {
+    function resolveImageLink(preUrl, fileObj, prefix, existingColIdx) {
+      if (typeof preUrl === "string" && /^https:\/\//i.test(preUrl.trim())) {
+        return preUrl.trim();
+      }
       if (fileObj && fileObj.base64) {
         return saveBase64File(fileObj, `${prefix}_${cccdNorm}_CapNhat_${tsTag}`, folder);
       }
@@ -443,12 +492,12 @@ function updateCandidateForm(formData) {
     }
 
     const links = {
-      front: resolveImageLink(formData.fileCccdFront, "CCCD_Truoc", 18),
-      back: resolveImageLink(formData.fileCccdBack, "CCCD_Sau", 19),
-      sms: resolveImageLink(formData.fileSms, "SMS", 20),
-      vneid: resolveImageLink(formData.fileVneid, "VNeID_DinhDanh2", 21),
-      chuHo: resolveImageLink(formData.fileVneidChuHo, "VNeID_ChuHo", 22),
-      quanHe: resolveImageLink(formData.fileVneidQuanHe, "VNeID_QuanHe", 23)
+      front: resolveImageLink(formData.cccdFrontLink, formData.fileCccdFront, "CCCD_Truoc", 18),
+      back: resolveImageLink(formData.cccdBackLink, formData.fileCccdBack, "CCCD_Sau", 19),
+      sms: resolveImageLink(formData.smsLink, formData.fileSms, "SMS", 20),
+      vneid: resolveImageLink(formData.vneidLink, formData.fileVneid, "VNeID_DinhDanh2", 21),
+      chuHo: resolveImageLink(formData.vneidChuHoLink, formData.fileVneidChuHo, "VNeID_ChuHo", 22),
+      quanHe: resolveImageLink(formData.vneidQuanHeLink, formData.fileVneidQuanHe, "VNeID_QuanHe", 23)
     };
 
     const newEditCount = editMeta.editCount + 1;

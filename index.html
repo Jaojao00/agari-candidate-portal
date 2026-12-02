@@ -583,10 +583,10 @@
       return str;
     }
 
-    // Đọc file dự phòng sang Base64 nếu canvas gặp lỗi
+    // Đọc file dự phòng sang Base64 (chỉ dùng cho file <= 2MB nếu không giải mã được canvas)
     function fallbackFileReader(file) {
       return new Promise((resolve) => {
-        if (!file) return resolve(null);
+        if (!file || file.size > 2 * 1024 * 1024) return resolve(null);
         const reader = new FileReader();
         reader.onload = (e) => {
           const parts = e.target.result.split(',');
@@ -601,59 +601,99 @@
       });
     }
 
-    // Nén ảnh thông minh trước khi gửi (dùng URL.createObjectURL tối ưu chuẩn cho iOS Safari và Android)
-    function compressAndReadFile(file, maxDimension = 1200, quality = 0.65) {
+    function renderSourceToCompressedJpeg(source, origW, origH, fileName) {
+      const tiers = [
+        { maxDim: 1100, quality: 0.65 },
+        { maxDim: 950, quality: 0.52 },
+        { maxDim: 800, quality: 0.42 }
+      ];
+      for (const tier of tiers) {
+        let width = origW;
+        let height = origH;
+        if (width > tier.maxDim || height > tier.maxDim) {
+          if (width > height) {
+            height = Math.round((height * tier.maxDim) / width);
+            width = tier.maxDim;
+          } else {
+            width = Math.round((width * tier.maxDim) / height);
+            height = tier.maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', tier.quality);
+        const base64 = dataUrl.split(',')[1];
+        if (base64 && base64.length > 50 && (base64.length <= 420000 || tier === tiers[tiers.length - 1])) {
+          return { name: fileName, type: 'image/jpeg', base64: base64 };
+        }
+      }
+      return null;
+    }
+
+    function loadImageAndCompress(src, fileName) {
       return new Promise((resolve) => {
-        if (!file) return resolve(null);
-
-        // Tạo blob object URL để Safari không bị tràn bộ nhớ chuỗi DataURL
-        const objectUrl = URL.createObjectURL(file);
         const img = new Image();
-
         img.onload = () => {
-          URL.revokeObjectURL(objectUrl);
           try {
-            let width = img.width;
-            let height = img.height;
-            if (width > maxDimension || height > maxDimension) {
-              if (width > height) {
-                height = Math.round((height * maxDimension) / width);
-                width = maxDimension;
-              } else {
-                width = Math.round((width * maxDimension) / height);
-                height = maxDimension;
-              }
-            }
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
-            const base64 = dataUrl.split(',')[1];
-            if (base64 && base64.length > 50) {
-              resolve({
-                name: file.name,
-                type: 'image/jpeg',
-                base64: base64
-              });
-            } else {
-              fallbackFileReader(file).then(resolve);
-            }
-          } catch (canvasErr) {
-            console.warn('Canvas resize error, fallback to raw file:', canvasErr);
-            fallbackFileReader(file).then(resolve);
+            resolve(renderSourceToCompressedJpeg(img, img.width, img.height, fileName));
+          } catch (err) {
+            resolve(null);
           }
         };
-
-        img.onerror = (err) => {
-          URL.revokeObjectURL(objectUrl);
-          console.warn('Image load error, fallback to raw file:', err);
-          fallbackFileReader(file).then(resolve);
-        };
-
-        img.src = objectUrl;
+        img.onerror = () => resolve(null);
+        img.src = src;
       });
+    }
+
+    // Nén ảnh thích ứng 3 lớp: createImageBitmap -> ObjectURL -> DataURL (tối ưu cho Zalo / Android / iOS)
+    async function compressAndReadFile(file) {
+      if (!file) return null;
+
+      // Lớp 1: createImageBitmap (nhanh và ổn định trên Android/Chrome mới)
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bitmap = await createImageBitmap(file);
+          try {
+            const compressed = renderSourceToCompressedJpeg(bitmap, bitmap.width, bitmap.height, file.name);
+            if (compressed) return compressed;
+          } finally {
+            bitmap.close();
+          }
+        } catch (err) {
+          // Chuyển sang lớp dự phòng
+        }
+      }
+
+      // Lớp 2: URL.createObjectURL (nhẹ RAM cho Safari iOS)
+      try {
+        const objectUrl = URL.createObjectURL(file);
+        try {
+          const compressed = await loadImageAndCompress(objectUrl, file.name);
+          if (compressed) return compressed;
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      } catch (err) {
+        // Chuyển sang lớp dự phòng
+      }
+
+      // Lớp 3: FileReader readAsDataURL (dự phòng cho Android/Zalo WebView chặn blob URL)
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(file);
+      });
+      if (dataUrl) {
+        const compressed = await loadImageAndCompress(dataUrl, file.name);
+        if (compressed) return compressed;
+      }
+
+      // Dự phòng cuối nếu file gốc <= 2MB
+      return fallbackFileReader(file);
     }
 
     let currentFormMode = 'create'; // 'create' | 'update'
@@ -665,12 +705,12 @@
     let lastCheckedCreateCccd = '';
 
     const IMAGE_FIELDS = [
-      { id: 'fileCccdFront', key: 'fileCccdFront', linkKey: 'cccdFrontLink', label: 'Ảnh CCCD Mặt trước' },
-      { id: 'fileCccdBack', key: 'fileCccdBack', linkKey: 'cccdBackLink', label: 'Ảnh CCCD Mặt sau' },
-      { id: 'fileSms', key: 'fileSms', linkKey: 'smsLink', label: 'Ảnh SMS xác minh chính chủ' },
-      { id: 'fileVneid', key: 'fileVneid', linkKey: 'vneidLink', label: 'Ảnh VNeID Định danh mức 2' },
-      { id: 'fileVneidChuHo', key: 'fileVneidChuHo', linkKey: 'vneidChuHoLink', label: 'Ảnh Chủ hộ VNeID' },
-      { id: 'fileVneidQuanHe', key: 'fileVneidQuanHe', linkKey: 'vneidQuanHeLink', label: 'Ảnh VNeID thể hiện mối quan hệ' }
+      { id: 'fileCccdFront', key: 'fileCccdFront', linkKey: 'cccdFrontLink', prefix: 'CCCD_Truoc', label: 'Ảnh CCCD Mặt trước' },
+      { id: 'fileCccdBack', key: 'fileCccdBack', linkKey: 'cccdBackLink', prefix: 'CCCD_Sau', label: 'Ảnh CCCD Mặt sau' },
+      { id: 'fileSms', key: 'fileSms', linkKey: 'smsLink', prefix: 'SMS', label: 'Ảnh SMS xác minh chính chủ' },
+      { id: 'fileVneid', key: 'fileVneid', linkKey: 'vneidLink', prefix: 'VNeID_DinhDanh2', label: 'Ảnh VNeID Định danh mức 2' },
+      { id: 'fileVneidChuHo', key: 'fileVneidChuHo', linkKey: 'vneidChuHoLink', prefix: 'VNeID_ChuHo', label: 'Ảnh Chủ hộ VNeID' },
+      { id: 'fileVneidQuanHe', key: 'fileVneidQuanHe', linkKey: 'vneidQuanHeLink', prefix: 'VNeID_QuanHe', label: 'Ảnh VNeID thể hiện mối quan hệ' }
     ];
 
     function escapeHtml(str) {
@@ -679,24 +719,50 @@
       }[ch]));
     }
 
-    async function postToApi(payload) {
-      const response = await fetch('/api/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+    function sleepMs(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
 
-      const resText = await response.text();
-      try {
-        return JSON.parse(resText);
-      } catch (jsonErr) {
-        if (response.status === 413) {
-          throw new Error("Dung lượng ảnh vượt quá giới hạn hệ thống. Vui lòng chụp lại hoặc thử lại.");
-        } else if (response.status === 504) {
-          throw new Error("Quá thời gian xử lý khi tải ảnh lên máy chủ Google. Vui lòng bấm gửi lại.");
+    async function postToApi(payload, maxRetries = 3) {
+      const bodyStr = JSON.stringify(payload);
+      let lastErr;
+
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          const response = await fetch('/api/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: bodyStr
+          });
+
+          const resText = await response.text();
+          try {
+            return JSON.parse(resText);
+          } catch (jsonErr) {
+            if (response.status === 413) {
+              throw new Error("Dung lượng ảnh vượt quá giới hạn hệ thống. Vui lòng chụp lại hoặc thử lại.");
+            }
+            if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxRetries) {
+              await sleepMs(1200 * attempt);
+              continue;
+            }
+            if (response.status === 504) {
+              throw new Error("Quá thời gian xử lý khi tải ảnh lên máy chủ Google. Vui lòng bấm gửi lại.");
+            }
+            throw new Error("Máy chủ phản hồi không đúng định dạng JSON (" + response.status + "): " + (resText.substring(0, 100) || "Trống"));
+          }
+        } catch (err) {
+          lastErr = err;
+          const msg = String(err && err.message ? err.message : err);
+          const isTransientNetwork = /failed to fetch|load failed|networkerror|network request failed/i.test(msg);
+          if (isTransientNetwork && attempt < maxRetries) {
+            await sleepMs(1200 * attempt);
+            continue;
+          }
+          throw err;
         }
-        throw new Error("Máy chủ phản hồi không đúng định dạng JSON (" + response.status + "): " + (resText.substring(0, 100) || "Trống"));
       }
+      throw lastErr;
     }
 
     function getRemainingCooldownSeconds() {
@@ -1210,7 +1276,7 @@
       const status = document.getElementById("statusMessage");
 
       btn.disabled = true;
-      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> ${isUpdate ? 'Đang lưu và cập nhật thông tin mới lên AGARI...' : 'Đang tải dữ liệu và ảnh lên AGARI...'}`;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang chuẩn bị dữ liệu...`;
       status.className = "hidden";
 
       try {
@@ -1218,19 +1284,70 @@
         const formDataObj = Object.fromEntries(new FormData(formEl).entries());
         formDataObj.action = isUpdate ? 'update' : 'create';
 
+        // Thu thập các ảnh cần tải lên
+        const pendingUploads = [];
         for (const item of IMAGE_FIELDS) {
           const selectedFile = document.getElementById(item.id).files[0];
           if (selectedFile) {
-            formDataObj[item.key] = await compressAndReadFile(selectedFile);
-            if (!formDataObj[item.key] || !formDataObj[item.key].base64) {
-              throw new Error(`Chưa đọc được dữ liệu của "${item.label}". Vui lòng chọn lại ảnh này!`);
-            }
+            pendingUploads.push({ item: item, file: selectedFile });
           } else if (!isUpdate) {
             throw new Error(`Vui lòng tải lên "${item.label}"!`);
           }
         }
 
-        const res = await postToApi(formDataObj);
+        // Trong chế độ Nộp mới, kiểm tra trùng CCCD trước khi mất công tải 6 ảnh
+        if (!isUpdate) {
+          btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang kiểm tra số CCCD...`;
+          const preCheck = await postToApi({ action: 'lookup', cccd: formDataObj.cccd }, 2);
+          if (preCheck.success && preCheck.found) {
+            resetSubmitButton();
+            const dupCccd = formDataObj.cccd || '';
+            status.className = "text-center p-4 rounded-xl font-medium bg-amber-100 text-amber-900 border border-amber-400 block space-y-2.5";
+            status.innerHTML = `
+              <p class="font-bold text-red-700"><i class="fa-solid fa-ban mr-1"></i> Số CCCD ${escapeHtml(dupCccd)} đã nộp hồ sơ trước đó! Mỗi số CCCD chỉ được đăng ký 1 lần.</p>
+              <button type="button" onclick="jumpToUpdateWithCccd('${escapeHtml(dupCccd)}')" class="inline-flex items-center gap-2 bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-xl shadow transition">
+                <i class="fa-solid fa-pen-to-square"></i> Chuyển sang Cập nhật / Thay thế hồ sơ cho CCCD này
+              </button>
+            `;
+            return;
+          }
+        }
+
+        // Giai đoạn 1: Nén & tải từng ảnh lên Drive (2 ảnh song song mỗi đợt, tự động thử lại nếu rớt mạng)
+        if (pendingUploads.length > 0) {
+          const totalUploads = pendingUploads.length;
+          let completedUploads = 0;
+          btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải ảnh lên hệ thống (0/${totalUploads})...`;
+
+          async function compressAndUploadOne(entry) {
+            const compressed = await compressAndReadFile(entry.file);
+            if (!compressed || !compressed.base64) {
+              throw new Error(`Không đọc được dữ liệu của "${entry.item.label}". Vui lòng chọn lại ảnh này!`);
+            }
+            const upRes = await postToApi({
+              action: 'upload_image',
+              cccd: formDataObj.cccd,
+              prefix: entry.item.prefix,
+              isUpdate: isUpdate,
+              fileData: compressed
+            }, 3);
+            if (!upRes.success || !upRes.url) {
+              throw new Error(upRes.message || `Không thể tải lên "${entry.item.label}".`);
+            }
+            formDataObj[entry.item.linkKey] = upRes.url;
+            completedUploads++;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Đang tải ảnh lên hệ thống (${completedUploads}/${totalUploads})...`;
+          }
+
+          for (let i = 0; i < pendingUploads.length; i += 2) {
+            const batch = pendingUploads.slice(i, i + 2);
+            await Promise.all(batch.map(compressAndUploadOne));
+          }
+        }
+
+        // Giai đoạn 2: Gửi JSON hồ sơ nhẹ lên Sheet & Email HR
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> ${isUpdate ? 'Đang lưu thông tin cập nhật lên hệ thống AGARI...' : 'Đang lưu hồ sơ lên hệ thống AGARI...'}`;
+        const res = await postToApi(formDataObj, 2);
         resetSubmitButton();
         if (res.editMeta) {
           applyEditMeta(res.editMeta);
@@ -1270,7 +1387,12 @@
         resetSubmitButton();
         if (loadedEditMeta) updateEditQuotaUI();
         status.className = "text-center p-4 rounded-xl font-medium bg-red-100 text-red-800 border border-red-300 block";
-        status.innerText = "Lỗi kết nối máy chủ: " + err.message;
+        const msg = String(err && err.message ? err.message : err);
+        if (/failed to fetch|load failed|networkerror|network request failed/i.test(msg)) {
+          status.innerText = "Mất kết nối mạng hoặc trình duyệt Zalo đang bị gián đoạn khi tải lên. Vui lòng kiểm tra Wi-Fi/4G và bấm gửi lại, hoặc bấm biểu tượng 3 chấm (⋮) góc trên bên phải → chọn 'Mở bằng trình duyệt' (Chrome / Safari) rồi gửi lại nhé!";
+        } else {
+          status.innerText = "Lỗi kết nối máy chủ: " + msg;
+        }
       }
     }
   </script>
